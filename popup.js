@@ -480,7 +480,11 @@ async function mapWithLimit(items, limit, worker) {
 
 function unwrap(response) {
   if (!response) throw new Error('No response from the Strava page');
-  if (!response.ok) throw new Error(response.error || 'Extraction failed');
+  if (!response.ok) {
+    const error = new Error(response.error || 'Extraction failed');
+    if (response.rateLimited) error.rateLimited = true;
+    throw error;
+  }
   return response;
 }
 
@@ -1038,8 +1042,10 @@ function segmentIdsToLookUp(segments) {
 }
 
 /**
- * Your history on each of `segmentIds`: `{ pr, recent }` per segment, where
- * `recent` is null if Strava's history could not be read for it.
+ * Your history on each of `segmentIds`: `cache` holds `{ pr, recent }` per
+ * segment, where `recent` is null if Strava's history could not be read for
+ * it. `rateLimited` says Strava refused with a 429 and the run stopped there,
+ * so some segments have no entry at all.
  *
  * `refresh` reads every one of them again, whatever the cache holds: a PR set
  * this morning, or an upload since the last lookup, is not in a cached copy.
@@ -1053,16 +1059,20 @@ async function fetchSegmentHistories(segmentIds, { refresh = false } = {}) {
       : `${segmentIds.length - missing.length} segment histories cached, ${missing.length} to fetch`,
     'info'
   );
-  if (!missing.length) return cache;
+  if (!missing.length) return { cache, rateLimited: false };
 
   showStatus(`Reading your history on ${missing.length} segments...`, 'loading');
   const historyErrors = [];
+  // Set by the first 429. The segments not yet asked for are skipped rather
+  // than cached as misses, so the next click asks for them.
+  let rateLimited = false;
 
   await withProxyTab(async tabId => {
     let done = 0;
 
     try {
       await mapWithLimit(missing, HISTORY_FETCH_CONCURRENCY, async segmentId => {
+        if (rateLimited) return;
         try {
           const response = unwrap(
             await chrome.tabs.sendMessage(tabId, { action: 'fetchSegmentHistory', segmentId })
@@ -1079,6 +1089,11 @@ async function fetchSegmentHistories(segmentIds, { refresh = false } = {}) {
             fetchedAt: Date.now()
           };
         } catch (error) {
+          // Not a fault of this segment, so it is not cached as one either.
+          if (error.rateLimited) {
+            rateLimited = true;
+            return;
+          }
           // Cache the miss too, so one bad segment is not retried on every
           // click, but only briefly: the cause is usually gone in minutes.
           // On a refresh, the copy already in hand beats nothing.
@@ -1111,6 +1126,14 @@ async function fetchSegmentHistories(segmentIds, { refresh = false } = {}) {
     }
   });
 
+  if (rateLimited) {
+    addLogEntry(
+      'Strava is limiting requests (HTTP 429), so the lookup stopped early. ' +
+        'Segments not read yet are fetched on the next try; wait a few minutes first',
+      'error'
+    );
+  }
+
   // One line, not one per segment: it is almost always the same reason.
   if (historyErrors.length) {
     addLogEntry(
@@ -1121,8 +1144,10 @@ async function fetchSegmentHistories(segmentIds, { refresh = false } = {}) {
   }
 
   await chrome.storage.local.remove(LEGACY_PR_CACHE_KEY);
-  return cache;
+  return { cache, rateLimited };
 }
+
+const RATE_LIMITED_STATUS = 'Strava is limiting requests, so the lookup stopped early — try again in a few minutes';
 
 /**
  * Look up the signed-in athlete's PR for every matched segment and add two
@@ -1159,7 +1184,7 @@ async function addPersonalRecords({ refresh = false } = {}) {
   }
 
   try {
-    const cache = await fetchSegmentHistories(wanted, { refresh });
+    const { cache, rateLimited } = await fetchSegmentHistories(wanted, { refresh });
 
     const prBySegmentId = {};
     const historyBySegmentId = {};
@@ -1180,7 +1205,9 @@ async function addPersonalRecords({ refresh = false } = {}) {
     renderComparison(comparison);
     await saveComparison();
 
-    if (found) {
+    if (rateLimited) {
+      showStatus(found ? `Found your PR for ${found} of ${wanted.length} segments. ${RATE_LIMITED_STATUS}` : RATE_LIMITED_STATUS, 'error');
+    } else if (found) {
       showStatus(`Found your PR for ${found} of ${wanted.length} segments`, 'success');
     } else {
       showStatus('No personal records found — are you signed in to Strava as the athlete who rode these?', 'error');
@@ -1225,7 +1252,7 @@ async function suggestMyActivities() {
       return;
     }
 
-    const cache = await fetchSegmentHistories(segmentIds);
+    const { cache, rateLimited } = await fetchSegmentHistories(segmentIds);
     const recentBySegmentId = {};
     segmentIds.forEach(segmentId => {
       if (cache[segmentId] && cache[segmentId].recent) recentBySegmentId[segmentId] = cache[segmentId].recent;
@@ -1234,7 +1261,9 @@ async function suggestMyActivities() {
     const candidates = rankSharedActivities(segmentIds, recentBySegmentId, activity1Id, MY_ACTIVITIES_SHOWN);
     renderMyActivities(candidates, segmentIds.length);
 
-    if (candidates.length) {
+    if (rateLimited) {
+      showStatus(RATE_LIMITED_STATUS, 'error');
+    } else if (candidates.length) {
       showStatus(`Pick one of your activities to compare with activity 1`, 'success');
     } else if (!Object.keys(recentBySegmentId).length) {
       showStatus('Could not read your effort history on these segments — see the log', 'error');
@@ -1557,7 +1586,7 @@ const COLUMNS = [
     className: 'col-segment',
     label: () => 'Segment Name',
     build: buildNameCell,
-    csv: row => row.name
+    csv: row => csvText(row.name)
   },
   {
     key: 'time_1',
@@ -2395,6 +2424,21 @@ function csvField(value) {
   return `"${String(value ?? '').replace(/"/g, '""')}"`;
 }
 
+/**
+ * Text from Strava, made safe to open in a spreadsheet.
+ *
+ * Anyone can name a segment, and Excel and Sheets run a cell starting with one
+ * of these as a formula, quotes or not. A leading apostrophe keeps it text.
+ * Only for text Strava supplies: the deltas this extension formats ("+0:05")
+ * start with a sign on purpose and cannot carry a formula.
+ */
+function csvText(value) {
+  const text = String(value ?? '');
+  return /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+}
+
+const CSV_BOM = '\uFEFF';
+
 function exportAsCSV() {
   if (!comparison.matched.length) {
     showStatus('No data to export', 'error');
@@ -2416,7 +2460,9 @@ function exportAsCSV() {
     );
   });
 
-  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  // The byte-order mark tells Excel the file is UTF-8; without it, "Côte" opens
+  // as "CÃ´te". Other readers skip it.
+  const blob = new Blob([CSV_BOM, lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
   downloadBlob(blob, 'strava_segment_comparison.csv', () => addLogEntry('CSV export completed', 'success'));
 }
 

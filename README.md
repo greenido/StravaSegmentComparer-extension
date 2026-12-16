@@ -218,15 +218,25 @@ Some caveats worth knowing:
   it had
 - Segments where the PR cannot be read show `N/A`. That means "unknown", not
   "no PR" — this reads what Strava serves rather than guessing
-- A segment that could not be read — a rate limit, a network blip, or only its
-  segment page answering — is cached for 10 minutes rather than 24 hours, so
-  clicking again after that retries it
+- A segment that could not be read — a network blip, or only its segment page
+  answering — is cached for 10 minutes rather than 24 hours, so clicking again
+  after that retries it
+- If Strava answers "too many requests" (HTTP 429), the lookup stops there
+  instead of asking for the remaining segments. What was read is kept, and the
+  next click asks for the rest
+- A request Strava has not answered in 20 seconds is given up on, so a stalled
+  connection cannot leave the buttons dimmed
 
 ### Export
 
 Click “Export CSV” to download a CSV with headers that include the detected
 athlete names. It contains every column the comparison has data for, whether
 or not the popup is showing it, in the sort order and filter you left it in.
+
+The file is UTF-8 with a byte-order mark, so Excel shows accented segment and
+athlete names correctly. A segment name that starts with `=`, `+`, `-`, `@` or
+a tab gets a leading `'`, so a spreadsheet keeps it as text instead of running
+it as a formula. Anyone can name a public segment.
 
 ### Status coloring
 
@@ -333,6 +343,8 @@ Project structure (selected):
 - “My Activities Here” lists nothing: None of your 20 most recent activities on each segment is another activity than activity 1, or your effort history could not be read — the log says which
 - Buttons are dimmed and do nothing: a comparison, PR lookup or “My Activities Here” search is still running. Only one runs at a time, and the buttons come back when it finishes
 - “Could not copy the summary”: the browser refused clipboard access, usually because the popup lost focus. Click into the popup and try again
+- “Strava is limiting requests”: too many lookups in a short time. Wait a few minutes and click again; segments already read are not asked for again
+- “Strava did not answer within 20 s”: the connection stalled. Check you can open Strava in a tab, then try again
 - Your PR or history looks out of date: it is cached for a day. Click “Refresh my PRs”
 - If the popup shows stale data, click “Clear” to reset and re-run the comparison
 - The activity log in the popup names the route used for each activity, which is the fastest way to see where a comparison went wrong

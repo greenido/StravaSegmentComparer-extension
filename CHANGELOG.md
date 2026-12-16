@@ -6,6 +6,18 @@
   this activity to compare" menu. Open the activities in tabs and use the
   popup, as before. The extension no longer draws anything on Strava's pages,
   and drops the `contextMenus` permission
+- A segment name that starts with `=`, `+`, `-`, `@` or a tab is exported to
+  the CSV with a leading `'`, so a spreadsheet shows it as text instead of
+  running it as a formula. Anyone can name a public segment
+- The CSV starts with a byte-order mark, so Excel reads accented names as
+  UTF-8 instead of showing "CÃ´te"
+- When Strava answers "too many requests" (HTTP 429), "Compare vs my PRs" and
+  "My Activities Here" stop instead of asking for every remaining segment, and
+  no longer retry the segment page, which sits behind the same limit. The
+  status line says so, rather than suggesting you are signed out, and the next
+  click asks only for what was not read
+- A request to Strava that has not answered in 20 seconds is given up on with
+  a reason, instead of leaving the buttons dimmed until the browser times out
 - An activity that is not open in a tab is now parsed by the Strava tab that
   fetched it, not by the extension page, which stops Chrome logging a Content
   Security Policy error for each inline event handler in Strava's markup

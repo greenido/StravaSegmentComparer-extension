@@ -2,7 +2,7 @@
 //
 // Loads extractor.js and content-script.js as the manifest does, with a stubbed
 // chrome API and fetch, and talks to the script through its message listener.
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -22,6 +22,7 @@ function stubFetch(routes) {
 
     const route = routes[path];
     if (!route) return { ok: false, status: 404, url, json: async () => ({}), text: async () => '' };
+    if (route.status) return { ok: false, status: route.status, url, json: async () => ({}), text: async () => '' };
 
     const body = route.text ?? JSON.stringify(route.json);
     return {
@@ -144,5 +145,83 @@ describe('fetchSegmentHistory', () => {
     expect(response.ok).toBe(false);
     expect(response.error).toMatch(/Refusing/);
     expect(requests).toHaveLength(0);
+  });
+  it('stops at a rate limit instead of asking the segment page too', async () => {
+    // The segment page sits behind the same limiter, so a second request would
+    // only be refused as well.
+    stubFetch({
+      [historyPath]: { status: 429 },
+      '/segments/42': { text: '<div data-testid="personal-record-time">12:34</div>' }
+    });
+
+    const response = await fetchHistory('42');
+    expect(response).toEqual({ ok: false, error: 'Strava is limiting requests (HTTP 429)', rateLimited: true });
+    expect(requests.map(r => r.path)).toEqual([historyPath]);
+  });
+
+  it('reports a rate limit on the segment page as one too', async () => {
+    stubFetch({ '/segments/42': { status: 429 } });
+
+    const response = await fetchHistory('42');
+    expect(response.rateLimited).toBe(true);
+  });
+
+  it('does not mark other failures as a rate limit', async () => {
+    stubFetch({});
+
+    const response = await fetchHistory('42');
+    expect(response.ok).toBe(false);
+    expect(response).not.toHaveProperty('rateLimited');
+  });
+});
+
+describe('a request Strava never answers', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A fetch that hangs until its signal is aborted, as a stalled connection does. */
+  const hangingFetch = () => {
+    globalThis.fetch = (url, init = {}) =>
+      new Promise((resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      });
+  };
+
+  it('gives up on an activity after 20 seconds with a reason', async () => {
+    vi.useFakeTimers();
+    hangingFetch();
+
+    const pending = send({ action: 'fetchActivityData', activityId: '7' });
+    await vi.advanceTimersByTimeAsync(20000);
+
+    expect(await pending).toEqual({ ok: false, error: 'Strava did not answer within 20 s' });
+  });
+
+  it('times out a body that stops arriving, not only the headers', async () => {
+    vi.useFakeTimers();
+    globalThis.fetch = async (url, init = {}) => ({
+      ok: true,
+      status: 200,
+      url,
+      text: () =>
+        new Promise((resolve, reject) => {
+          init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        })
+    });
+
+    const pending = send({ action: 'fetchActivityData', activityId: '7' });
+    await vi.advanceTimersByTimeAsync(20000);
+
+    expect(await pending).toEqual({ ok: false, error: 'Strava did not answer within 20 s' });
+  });
+
+  it('leaves no timer running once Strava has answered', async () => {
+    vi.useFakeTimers();
+    stubFetch({ '/athlete/segments/42/history': { json: { efforts: [{ elapsed_time: 754 }] } } });
+
+    const response = await fetchHistory('42');
+    expect(response.ok).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
