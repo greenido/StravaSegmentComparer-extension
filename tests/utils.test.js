@@ -28,6 +28,8 @@ import {
   effortQuality,
   hasQualityData,
   cumulativeTimeDeltas,
+  deltaBarLayout,
+  hasManyData,
   markNestedSegments,
   filterSegments,
   timeDiffPercent,
@@ -146,6 +148,12 @@ describe('compareSegmentLists', () => {
     time: '5:00',
     rate: '20.0 km/h',
     ...overrides
+  });
+
+  it("keeps where activity 1's effort sits in its ride, for the gap chart", () => {
+    const { matched } = compareSegmentLists([segment({ span: { start: 10, end: 90 } })], [segment({ span: { start: 5, end: 70 } })]);
+    expect(matched[0].span).toEqual({ start: 10, end: 90 });
+    expect(compareSegmentLists([segment()], [segment()]).matched[0].span).toBeNull();
   });
 
   it('matches on segment id, not on name', () => {
@@ -833,10 +841,15 @@ describe('cumulativeTimeDeltas', () => {
 
   it('adds the deltas up in course order', () => {
     expect(cumulativeTimeDeltas(rows)).toEqual([
-      { name: 'Flat run-in', delta: 5, cumulative: 5 },
-      { name: 'The climb', delta: 70, cumulative: 75 },
-      { name: 'Descent', delta: -20, cumulative: 55 }
+      { name: 'Flat run-in', delta: 5, cumulative: 5, span: null },
+      { name: 'The climb', delta: 70, cumulative: 75, span: null },
+      { name: 'Descent', delta: -20, cumulative: 55, span: null }
     ]);
+  });
+
+  it("carries where each segment sits in activity 1's ride, for the chart", () => {
+    const placed = [{ ...rows[0], span: { start: 0, end: 50 } }];
+    expect(cumulativeTimeDeltas(placed)[0].span).toEqual({ start: 0, end: 50 });
   });
 
   it('skips a segment it could not compare rather than counting it as zero', () => {
@@ -1120,6 +1133,19 @@ describe('compareManySegmentLists', () => {
     expect(row.diffs).toEqual([null, 10, -5]);
   });
 
+  it('gives each activity its power and heart rate, and their difference from activity 1', () => {
+    const [row] = compareManySegmentLists([
+      [seg('1', '5:00', { power: '250 W', heartRate: '150 bpm' })],
+      [seg('1', '5:10', { power: '262 W' })],
+      [seg('1', '4:55', { heartRate: '144 bpm' })]
+    ]).rows;
+
+    expect(row.powers).toEqual([250, 262, null]);
+    expect(row.powerDiffs).toEqual([null, 12, null]);
+    expect(row.heartRates).toEqual([150, null, 144]);
+    expect(row.hrDiffs).toEqual([null, null, -6]);
+  });
+
   it('keeps laps of one segment apart', () => {
     const laps = times => times.map((time, occurrence) => seg('1', time, { occurrence }));
     const { rows } = compareManySegmentLists([laps(['5:00', '5:02']), laps(['5:10', '5:12']), laps(['4:55'])]);
@@ -1214,5 +1240,75 @@ describe('sorting a comparison of three or more', () => {
     expect(isSortable('mdiff_x')).toBe(false);
     expect(sortMatched(rows, 'mdiff_1', 'desc').map(r => r.name)).toEqual(['B', 'A', 'C']);
     expect(sortMatched(rows, 'mtime_2', 'asc').map(r => r.name)).toEqual(['B', 'C', 'A']);
+  });
+
+  it('sorts by any activity\'s power or heart rate, and their diffs', () => {
+    const readings = [
+      { name: 'A', powers: [250, 240], powerDiffs: [null, -10], heartRates: [150, 160], hrDiffs: [null, 10] },
+      { name: 'B', powers: [300, 320], powerDiffs: [null, 20], heartRates: [140, null], hrDiffs: [null, null] }
+    ];
+    ['mpower_0', 'mpdiff_1', 'mhr_1', 'mhrdiff_1'].forEach(key => expect(isSortable(key)).toBe(true));
+    expect(isSortable('mbogus_1')).toBe(false);
+    expect(isSortable('mconstructor_1')).toBe(false);
+    expect(sortMatched(readings, 'mpdiff_1', 'desc').map(r => r.name)).toEqual(['B', 'A']);
+    expect(sortMatched(readings, 'mhr_1', 'desc').map(r => r.name)).toEqual(['A', 'B']);
+  });
+
+  it('knows when any activity recorded power or heart rate', () => {
+    expect(hasManyData([{ powers: [null, 250] }], 'powers')).toBe(true);
+    expect(hasManyData([{ powers: [null, null] }], 'powers')).toBe(false);
+    // Saved by 2.12, before these were read.
+    expect(hasManyData([{ seconds: [1, 2] }], 'heartRates')).toBe(false);
+  });
+});
+
+describe('deltaBarLayout', () => {
+  const at = (start, end) => ({ cumulative: 0, span: { start, end } });
+
+  it('gives every segment an equal slot when positions are unknown', () => {
+    const { positioned, bars } = deltaBarLayout([{}, {}, {}, {}], 400, 2);
+
+    expect(positioned).toBe(false);
+    expect(bars.map(bar => bar.x)).toEqual([0, 100, 200, 300]);
+    expect(bars.every(bar => bar.width === 98)).toBe(true);
+  });
+
+  it('falls back to slots when even one segment has no position', () => {
+    // Placing some and not others would draw them out of order.
+    expect(deltaBarLayout([at(0, 10), { span: null }], 100).positioned).toBe(false);
+    expect(deltaBarLayout([at(0, 10), { span: { start: 5, end: 5 } }], 100).positioned).toBe(false);
+  });
+
+  it("places and sizes each bar by where its segment falls in the ride", () => {
+    // A long climb, a gap with no segment, then a short sprint.
+    const { positioned, bars } = deltaBarLayout([at(100, 700), at(900, 1100)], 100);
+
+    expect(positioned).toBe(true);
+    expect(bars).toEqual([
+      { index: 0, x: 0, width: 60, outer: false },
+      { index: 1, x: 80, width: 20, outer: false }
+    ]);
+  });
+
+  it('keeps a very short segment visible', () => {
+    const { bars } = deltaBarLayout([at(0, 10000), at(5000, 5001)], 100);
+    expect(bars.find(bar => bar.index === 1).width).toBe(1);
+  });
+
+  it('draws a segment with others inside it first, and marks it', () => {
+    // A lap (index 0) around a climb (index 1), and a sprint after it.
+    const { bars } = deltaBarLayout([at(0, 1000), at(200, 400), at(1000, 1100)], 110);
+
+    expect(bars.map(bar => bar.index)).toEqual([0, 1, 2]);
+    expect(bars.map(bar => bar.outer)).toEqual([true, false, false]);
+
+    // Listed after its climb, the lap still goes underneath.
+    const reversed = deltaBarLayout([at(200, 400), at(0, 1000)], 100);
+    expect(reversed.bars.map(bar => bar.index)).toEqual([1, 0]);
+  });
+
+  it('copes with nothing to draw', () => {
+    expect(deltaBarLayout([], 100)).toEqual({ positioned: false, bars: [] });
+    expect(deltaBarLayout(null, 100)).toEqual({ positioned: false, bars: [] });
   });
 });

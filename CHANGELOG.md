@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### 🆕 Improvements
+
+- **Copy as Markdown**: the table as you see it — the same columns, sort and
+  filter — under the summary's headline, for Discord, forums and GitHub
+- **Keyboard shortcut**: Alt+Shift+C on a Strava activity tab compares it with
+  the activity tab you used before it, in a tab of its own. No new permission
+- **Comparison links**: `popup.html?view=tab&compare=123,456` (up to five ids)
+  compares those activities when it opens, so the shortcut's tab can be
+  reloaded or bookmarked
+- **Dark mode**: the popup and tab follow the system setting. The copied image
+  stays light, since it is pasted into chats of either theme
+- **The gap chart by position**: where Strava says where each segment sits in
+  activity 1's ride, each bar covers that stretch, so long climbs are wide and
+  the road between segments shows as a gap. Laps around other segments are
+  drawn lighter, underneath. The image follows. Comparisons saved earlier keep
+  equal-width bars
+- **Power and heart rate for 3 to 5 activities**: "Show all columns" adds each
+  activity's average power and heart rate and the difference from activity 1,
+  sortable and in the CSV. Comparisons saved by 2.12 need comparing again
+
+### 🔧 Fixes and internals
+
 - **Removed the Compare button on Strava's pages** and the right-click "Pick
   this activity to compare" menu. Open the activities in tabs and use the
   popup, as before. The extension no longer draws anything on Strava's pages,

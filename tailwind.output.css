@@ -678,6 +678,9 @@ body.view-tab #segmentsTable {
 
 .delta-bar-loss { fill: rgba(220, 38, 38, 0.75); }
 .delta-bar-gain { fill: rgba(34, 197, 94, 0.75); }
+/* A segment with others inside it (a lap around a climb), placed by position:
+   lighter, so the segments it covers stay readable on top of it. */
+.delta-bar-outer { opacity: 0.45; }
 
 .delta-zero {
   stroke: #9ca3af;
@@ -969,4 +972,94 @@ th.sortable:focus {
 
 @media (min-width: 768px) {
   .md\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ------------------------------------------------------------------ *
+ * Dark mode
+ *
+ * Follows the system setting; there is nothing to configure. Only colours
+ * change, so layout cannot drift between the two. The summary image stays
+ * light on purpose: it is pasted into chats whose theme we cannot know.
+ * The delta tints set from JS are translucent, so they read on either.
+ * ------------------------------------------------------------------ */
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; }
+
+  *, ::before, ::after { border-color: #374151; }
+
+  body { color: #e5e7eb; }
+  a { color: #93c5fd; }
+
+  .bg-gray-100 { background-color: #111827; }
+  .bg-white, .card, .log-container { background-color: #1f2937; }
+  .bg-gray-50 { background-color: #111827; }
+  .text-gray-900 { color: #f9fafb; }
+  .text-gray-700 { color: #d1d5db; }
+  .text-gray-600, .text-gray-500 { color: #9ca3af; }
+  .text-blue-500 { color: #93c5fd; }
+  .border-gray-300 { border-color: #4b5563; }
+  .border-gray-100 { border-color: #374151; }
+
+  .input-field,
+  .recent-select {
+    background-color: #111827;
+    color: #f3f4f6;
+    border-color: #4b5563;
+  }
+
+  .swap-btn {
+    background-color: #1f2937;
+    color: #d1d5db;
+    border-color: #4b5563;
+  }
+
+  .extra-activity-remove { border-color: #4b5563; color: #9ca3af; }
+  .extra-activity-remove:hover { color: #f87171; border-color: #f87171; }
+
+  .status-error { background-color: rgba(127, 29, 29, 0.5); color: #fecaca; border-color: #7f1d1d; }
+  .status-loading { background-color: rgba(30, 58, 138, 0.5); color: #bfdbfe; border-color: #1e3a8a; }
+  .status-success { background-color: rgba(6, 78, 59, 0.55); color: #a7f3d0; border-color: #065f46; }
+
+  .help-btn {
+    background: linear-gradient(180deg, rgba(252, 76, 2, 0.16) 0%, rgba(252, 76, 2, 0.06) 100%);
+    color: #fdba74;
+    border-color: rgba(252, 76, 2, 0.35);
+  }
+  .help-btn:hover {
+    background: linear-gradient(180deg, rgba(252, 76, 2, 0.24) 0%, rgba(252, 76, 2, 0.1) 100%);
+    color: #fed7aa;
+  }
+  .help-panel { background: linear-gradient(180deg, rgba(252, 76, 2, 0.08) 0%, #1f2937 42%); }
+  .help-panel__steps { background: #111827; border-color: #374151; }
+  .log-header { border-bottom-color: #374151; }
+  .log-content { background-color: #0b1120; }
+
+  .positive-diff, .summary-net-loss, .diff-mark-worse { color: #f87171; }
+  .negative-diff, .summary-net-gain, .diff-mark-better { color: #4ade80; }
+
+  .summary-panel { background-color: #111827; border-color: #374151; }
+  .summary-caption, .summary-toggle, .history-rank { color: #9ca3af; }
+  .summary-pr-total { color: #d1d5db; }
+  .summary-chip-loss { background-color: rgba(220, 38, 38, 0.22); color: #fca5a5; }
+  .summary-chip-gain { background-color: rgba(34, 197, 94, 0.2); color: #86efac; }
+  .standing-name { color: #f3f4f6; }
+  .standing-net, .standing-fastest, .filter-count, .activity-options-heading,
+  .activity-option-meta, .summary-counts, .summary-label { color: #9ca3af; }
+
+  .quality-fitness { color: #86efac; background-color: rgba(34, 197, 94, 0.18); }
+  .quality-effort  { color: #fdba74; background-color: rgba(249, 115, 22, 0.18); }
+  .quality-even    { color: #d1d5db; background-color: rgba(156, 163, 175, 0.18); }
+  .quality-easier  { color: #93c5fd; background-color: rgba(59, 130, 246, 0.2); }
+  .quality-slower  { color: #fcd34d; background-color: rgba(245, 158, 11, 0.18); }
+  .quality-fading  { color: #fca5a5; background-color: rgba(220, 38, 38, 0.22); }
+
+  .spark-line { stroke: #6b7280; }
+  .spark-best { fill: #4ade80; }
+  .delta-zero { stroke: #6b7280; }
+
+  .stat-value { background-color: rgba(251, 191, 36, 0.16); }
+
+  .activity-option { background-color: #111827; border-color: #374151; }
+  .activity-option:focus-visible { background-color: rgba(252, 76, 2, 0.14); }
+  .activity-option-name { color: #f3f4f6; }
 }

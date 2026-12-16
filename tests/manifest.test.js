@@ -30,6 +30,23 @@ describe('manifest permissions', () => {
   });
 });
 
+describe('the keyboard shortcut', () => {
+  it('is declared with a suggested key and needs no permission', () => {
+    // Must match COMPARE_COMMAND in background.js.
+    const command = manifest.commands['compare-recent-tabs'];
+    expect(command.suggested_key.default).toBe('Alt+Shift+C');
+    expect(command.description).toMatch(/Strava activity tab/);
+  });
+
+  it('ships the helpers the service worker imports', () => {
+    const background = readFileSync(join(root, 'background.js'), 'utf8');
+    const build = readFileSync(join(root, 'scripts', 'build.mjs'), 'utf8');
+    for (const [, name] of background.matchAll(/importScripts\('([^']+)'\)/g)) {
+      expect(build).toContain(`"${name}"`);
+    }
+  });
+});
+
 describe('manifest version', () => {
   it('agrees with package.json', () => {
     const pad = version => [...version.split('.'), '0', '0'].slice(0, 3).join('.');

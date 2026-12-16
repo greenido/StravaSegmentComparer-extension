@@ -17,6 +17,10 @@ If you have questions or issues, please open an issue on GitHub.
 - **Time Diff %**: Each time difference as a share of activity 1's time, so a short segment counts as much as a long one
 - **Copy summary**: The summary as plain text on your clipboard, ready for a chat or club thread
 - **Copy as image**: The same summary, with the gap chart, as a PNG to paste anywhere
+- **Copy as Markdown**: The table as you see it, under the summary's headline, for Discord, forums and GitHub
+- **Keyboard shortcut**: Alt+Shift+C on an activity tab compares it with the one you used before it, in a tab of its own
+- **Comparison links**: `popup.html?view=tab&compare=<id>,<id>` compares those activities when opened, so a comparison can be bookmarked
+- **Dark mode**: Follows your system setting
 - **Summary strip**: The net gap, the win/loss count, and the biggest losses and gains by name, above the table
 - **Swap activities**: One click swaps activity 1 and 2. A comparison on screen is redone the other way round
 - **Sortable columns**: Click a header to sort; click again to reverse
@@ -91,11 +95,26 @@ compare as usual. With three or more:
 - The summary ranks everyone by their net gap to activity 1 and says on how
   many segments each was fastest. Copy summary puts the ranking on your
   clipboard
-- Power, heart rate, Form, VAM, the PR lookup, the activity stats panels and
-  the image are comparisons of two, and are left out
+- “Show all columns” also adds each activity's average power and heart rate
+  and their difference from activity 1, when any of them recorded it
+- Form, VAM, the PR lookup, the activity stats panels and the image are
+  comparisons of two, and are left out
 - ⇄ swaps activities 1 and 2, which changes who everyone is measured against.
   A recent pair replaces the extra fields
 
+
+### Keyboard shortcut
+
+Press **Alt+Shift+C** (Option+Shift+C on a Mac) on a Strava activity tab. The
+activity you are on and the activity tab you used before it open as a
+comparison in a new tab, without the popup. The pair is picked as Auto-Detect
+picks it, so the tab opened first is activity 1. With fewer than two activity
+tabs open, the new tab says so. Change or remove the key at
+`chrome://extensions/shortcuts`.
+
+The tab's address names the activities
+(`popup.html?view=tab&compare=123,456`, up to five ids), so reloading it reads
+both again, and bookmarking it keeps that comparison one click away.
 
 ### Recent comparisons
 
@@ -150,6 +169,19 @@ Under the counts, a bar per segment in course order shows the running total:
 above the dashed line activity 2 is behind, below it is ahead. Hovering a bar
 names the segment and the total there. It answers what the net cannot — whether
 the gap opened in one place or everywhere.
+
+Where Strava's page says where each effort sits in activity 1's ride, each bar
+is drawn over that stretch, so a long climb is wide, a sprint narrow, and the
+road between segments is a gap. A segment with others inside it (a lap round a
+climb) is drawn lighter, underneath them. Without positions, or for a
+comparison saved by an earlier version, every segment gets an equal slot as
+before. The image uses the same layout.
+
+“Copy as Markdown” puts the table on your clipboard as a Markdown table, with
+the summary's headline above it (the standings, for three or more). It is what
+the table shows: the same columns, in the same sort and filter. A `|` in a
+segment name is escaped and markup is shown as text, so no name can break the
+table.
 
 By default a segment inside another (a climb within a lap, a lap within a
 full-route segment) counts in both, since overlapping segments are often the
@@ -285,7 +317,7 @@ Files:
 - `content-script.js`: request/response bridge on strava.com — extract this page, fetch and read another activity, or look up your effort history on a segment (your PR and recent activities there; the segment page is the fallback for the PR). It only fetches from an allowlist of paths, and waits for the segments table with a `MutationObserver` instead of a fixed sleep
 - `popup.js`: tab detection, route selection, comparison, rendering, CSV export. The table's columns are declared once in `COLUMNS`, which drives the headers, the cells and the CSV together
 - `utils.js`: pure parsing and comparison helpers (times, speeds, paces, power, heart rate, VAM, distances, segment matching, sorting, summary, ranking your activities)
-- `background.js`: MV3 service worker. Closes the background tabs a popup opened if the popup is closed before it could
+- `background.js`: MV3 service worker. Closes the background tabs a popup opened if the popup is closed before it could, and handles the keyboard shortcut, picking the tabs with `utils.js`'s `pickActivityTabPair`
 
 ## Development
 
@@ -308,7 +340,9 @@ every pull request, and keeps the packaged zip as a build artifact.
 
 `tailwind.output.css` is **hand-maintained plain CSS** — a small subset of
 Tailwind-style utilities plus the extension's own component classes. Edit it
-directly. There is no CSS build step and no Tailwind dependency: the name is
+directly. Dark mode is one `prefers-color-scheme: dark` block at the end of
+the file that changes colours only; a new colour in a component needs its dark
+counterpart there. There is no CSS build step and no Tailwind dependency: the name is
 historical, and a `tailwind.css` source, a Tailwind config and a PostCSS config
 all used to sit here without ever being run.
 

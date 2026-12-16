@@ -474,7 +474,9 @@ function compareSegmentLists(segments1, segments2) {
       vam_diff_value: vamDiff,
       achievement_1: achievementLabel(segment1.achievement),
       achievement_2: achievementLabel(segment2.achievement),
-      nestedIn: segment1.nestedIn || null
+      nestedIn: segment1.nestedIn || null,
+      // Where activity 1's effort sits in its ride, for the gap chart.
+      span: segment1.span || null
     });
   });
 
@@ -641,8 +643,62 @@ function cumulativeTimeDeltas(matched) {
     .filter(row => typeof row.time_diff_seconds === 'number' && !Number.isNaN(row.time_diff_seconds))
     .map(row => {
       running += row.time_diff_seconds;
-      return { name: row.name, delta: row.time_diff_seconds, cumulative: running };
+      return { name: row.name, delta: row.time_diff_seconds, cumulative: running, span: row.span || null };
     });
+}
+
+const hasSpan = point =>
+  Boolean(point.span) && Number.isFinite(point.span.start) && Number.isFinite(point.span.end) && point.span.end > point.span.start;
+
+/**
+ * Where each bar of the gap chart goes across `width`.
+ *
+ * When every point knows where its segment sits in activity 1's ride, each bar
+ * covers that stretch, so a twenty-minute climb is wide and a sprint narrow,
+ * and the gaps between segments show as gaps. Otherwise, as before, every
+ * segment gets an equal slot: placing some by position and some not would
+ * put them in the wrong order.
+ *
+ * Overlapping segments overlap here too. A bar that covers another is drawn
+ * first and marked `outer`, so the segments inside it stay visible on top.
+ *
+ * @param {Array<{span?: {start: number, end: number}|null}>} points
+ * @param {number} width
+ * @param {number} maxGap  the most space left between equal slots
+ * @returns {{positioned: boolean, bars: Array<{index: number, x: number, width: number, outer: boolean}>}}
+ *   bars in drawing order
+ */
+function deltaBarLayout(points, width, maxGap = 2) {
+  const list = points || [];
+
+  if (!list.length || !list.every(hasSpan)) {
+    const slot = width / (list.length || 1);
+    const barWidth = Math.max(1, slot - Math.min(maxGap, slot * 0.25));
+    return {
+      positioned: false,
+      bars: list.map((point, index) => ({ index, x: index * slot, width: barWidth, outer: false }))
+    };
+  }
+
+  const start = Math.min(...list.map(point => point.span.start));
+  const range = Math.max(...list.map(point => point.span.end)) - start || 1;
+  const covers = (a, b) => a !== b && a.span.start <= b.span.start && a.span.end >= b.span.end;
+
+  const bars = list.map((point, index) => ({
+    index,
+    x: ((point.span.start - start) / range) * width,
+    // A one-second sprint on a four-hour ride still gets a visible sliver.
+    width: Math.max(1, ((point.span.end - point.span.start) / range) * width),
+    outer: list.some(other => covers(point, other)),
+    length: point.span.end - point.span.start
+  }));
+
+  return {
+    positioned: true,
+    bars: bars
+      .sort((a, b) => b.length - a.length || a.index - b.index)
+      .map(({ length, ...bar }) => bar)
+  };
 }
 
 /* ------------------------------------------------------------------ *
@@ -699,20 +755,30 @@ const SORT_ACCESSORS = {
   history: row => row.history_rank
 };
 
+// The row array each per-activity column of a comparison of three or more
+// reads: `mtime_{k}` is row.seconds[k], and so on.
+const MANY_SORT_FIELDS = {
+  time: 'seconds',
+  diff: 'diffs',
+  power: 'powers',
+  pdiff: 'powerDiffs',
+  hr: 'heartRates',
+  hrdiff: 'hrDiffs'
+};
+
 /**
  * How to read a column for sorting. The fixed columns are in SORT_ACCESSORS;
- * a comparison of three or more activities has a time and a diff column per
- * activity, `mtime_{k}` and `mdiff_{k}`, read from the row's arrays.
+ * a comparison of three or more activities has columns per activity, named
+ * as in MANY_SORT_FIELDS, read from the row's arrays.
  */
 function sortAccessor(key) {
   if (Object.prototype.hasOwnProperty.call(SORT_ACCESSORS, key)) return SORT_ACCESSORS[key];
 
-  const many = /^m(time|diff)_(\d)$/.exec(key || '');
-  if (!many) return null;
+  const many = /^m([a-z]+)_(\d)$/.exec(key || '');
+  const field = many && Object.prototype.hasOwnProperty.call(MANY_SORT_FIELDS, many[1]) && MANY_SORT_FIELDS[many[1]];
+  if (!field) return null;
   const index = Number(many[2]);
-  return many[1] === 'time'
-    ? row => (row.seconds || [])[index]
-    : row => (row.diffs || [])[index];
+  return row => (row[field] || [])[index];
 }
 
 /** Whether a column can be sorted, so the UI knows which headers are clickable. */
@@ -1024,6 +1090,20 @@ function activityTitle(title) {
  * @param {Array<Array>} lists  each activity's segments, activity 1 first
  * @returns {{rows: Array, notInAll: Array}}
  */
+/** Each value minus the first, null for the first and wherever either is unknown. */
+function againstFirst(values) {
+  return values.map((value, k) => (k === 0 || value === null || values[0] === null ? null : value - values[0]));
+}
+
+/**
+ * Whether any activity has a reading in `field` (`powers`, `heartRates`) on any
+ * row, so its columns are worth showing. A comparison saved by 2.12 has
+ * neither field, and so no such columns.
+ */
+function hasManyData(rows, field) {
+  return (rows || []).some(row => (row[field] || []).some(value => typeof value === 'number'));
+}
+
 function compareManySegmentLists(lists) {
   const [first, ...others] = lists || [];
   const byKey = others.map(list => new Map((list || []).map(segment => [segmentKey(segment), segment])));
@@ -1040,6 +1120,8 @@ function compareManySegmentLists(lists) {
     }
 
     const seconds = efforts.map(effort => parseTimeToSeconds(effort.time));
+    const watts = efforts.map(effort => parsePower(effort.power));
+    const bpm = efforts.map(effort => parseHeartRate(effort.heartRate));
     const grade = efforts.map(effort => effort.grade).find(g => typeof g === 'number' && Number.isFinite(g));
 
     rows.push({
@@ -1053,7 +1135,11 @@ function compareManySegmentLists(lists) {
       times: efforts.map(effort => effort.time || 'N/A'),
       seconds,
       // Activity 2 minus activity 1, and so on, as everywhere else.
-      diffs: seconds.map((value, k) => (k === 0 || value === null || seconds[0] === null ? null : value - seconds[0])),
+      diffs: againstFirst(seconds),
+      powers: watts,
+      powerDiffs: againstFirst(watts),
+      heartRates: bpm,
+      hrDiffs: againstFirst(bpm),
       achievements: efforts.map(effort => achievementLabel(effort.achievement))
     });
   });
@@ -1146,6 +1232,7 @@ if (typeof module !== 'undefined' && module.exports) {
     summarizeComparison,
     summaryText,
     cumulativeTimeDeltas,
+    deltaBarLayout,
     filterSegments,
     rateSortValue,
     isSortable,
@@ -1162,6 +1249,7 @@ if (typeof module !== 'undefined' && module.exports) {
     rememberComparison,
     activityTitle,
     compareManySegmentLists,
+    hasManyData,
     summarizeMany,
     distinctDisplayNames,
     manySummaryText
