@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## Version 2.13 - Markdown, dark mode and a shortcut
 
 ### 🆕 Improvements
 
