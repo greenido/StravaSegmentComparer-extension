@@ -65,30 +65,58 @@ const FETCHABLE_PATHS = [
   /^\/athlete\/segments\/\d+\/history$/
 ];
 
+// How long one request to Strava may take, body included. Without a limit a
+// stalled connection holds the popup's run, and every button with it, until
+// the browser gives up minutes later.
+const FETCH_TIMEOUT_MS = 20000;
+
+/** Strava said "too many requests". Asking again, or elsewhere, only adds to it. */
+class RateLimitedError extends Error {
+  constructor() {
+    super('Strava is limiting requests (HTTP 429)');
+    this.rateLimited = true;
+  }
+}
+
 /**
  * Fetch from Strava within the page's own origin so the session cookie is
- * sent. Checking the final URL guards against a silent redirect to the login
- * page being read as if it were the thing we asked for.
+ * sent, and read the body `as` 'text' or 'json'. Checking the final URL guards
+ * against a silent redirect to the login page being read as if it were the
+ * thing we asked for.
  */
-async function fetchFromStrava(path, headers = {}) {
+async function fetchFromStrava(path, { headers = {}, as = 'text' } = {}) {
   if (!FETCHABLE_PATHS.some(re => re.test(path))) {
     throw new Error(`Refusing to fetch ${path}`);
   }
 
-  const response = await fetch(`https://www.strava.com${path}`, {
-    credentials: 'include',
-    redirect: 'follow',
-    headers
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
-  if (!response.ok) {
-    throw new Error(`Strava returned HTTP ${response.status}`);
-  }
-  if (!new URL(response.url).pathname.startsWith(path)) {
-    throw new Error('Redirected away from the requested page (not signed in?)');
-  }
+  try {
+    const response = await fetch(`https://www.strava.com${path}`, {
+      credentials: 'include',
+      redirect: 'follow',
+      headers,
+      signal: controller.signal
+    });
 
-  return response;
+    if (response.status === 429) throw new RateLimitedError();
+    if (!response.ok) {
+      throw new Error(`Strava returned HTTP ${response.status}`);
+    }
+    if (!new URL(response.url).pathname.startsWith(path)) {
+      throw new Error('Redirected away from the requested page (not signed in?)');
+    }
+
+    return await (as === 'json' ? response.json() : response.text());
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error(`Strava did not answer within ${FETCH_TIMEOUT_MS / 1000} s`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -97,7 +125,7 @@ async function fetchFromStrava(path, headers = {}) {
  * violation for each one, though nothing ever runs.
  */
 async function handleFetchActivityData(activityId) {
-  const html = await (await fetchFromStrava(`/activities/${activityId}`)).text();
+  const html = await fetchFromStrava(`/activities/${activityId}`);
   const doc = new DOMParser().parseFromString(html, 'text/html');
   return extractActivityData(doc, `https://www.strava.com/activities/${activityId}`);
 }
@@ -121,10 +149,10 @@ async function handleFetchActivityData(activityId) {
 async function handleFetchSegmentHistory(segmentId) {
   let historyError;
   try {
-    const response = await fetchFromStrava(`/athlete/segments/${segmentId}/history`, {
-      'X-Requested-With': 'XMLHttpRequest'
+    const history = await fetchFromStrava(`/athlete/segments/${segmentId}/history`, {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      as: 'json'
     });
-    const history = await response.json();
     if (Array.isArray(history && history.efforts)) {
       const { times, total } = effortTimesFromHistory(history);
       return {
@@ -136,11 +164,14 @@ async function handleFetchSegmentHistory(segmentId) {
     }
     historyError = 'unrecognised response';
   } catch (error) {
+    // The segment page is served by the same limiter, so trying it would be
+    // one more refused request.
+    if (error.rateLimited) throw error;
     historyError = error.message;
   }
 
   // Validates the id again, so a refused id still fails here.
-  const html = await (await fetchFromStrava(`/segments/${segmentId}`)).text();
+  const html = await fetchFromStrava(`/segments/${segmentId}`);
   const doc = new DOMParser().parseFromString(html, 'text/html');
   return { pr: extractSegmentPersonalRecord(doc), recent: null, times: null, effortCount: null, historyError };
 }
@@ -163,7 +194,9 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'fetchSegmentHistory') {
     handleFetchSegmentHistory(request.segmentId)
       .then(result => sendResponse({ ok: true, ...result }))
-      .catch(error => sendResponse({ ok: false, error: error.message }));
+      .catch(error =>
+        sendResponse({ ok: false, error: error.message, ...(error.rateLimited && { rateLimited: true }) })
+      );
     return true;
   }
 

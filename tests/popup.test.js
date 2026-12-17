@@ -74,8 +74,11 @@ function showEveryColumn() {
   document.getElementById('columnsToggle').click();
 }
 
-/** Run `download`, returning the CSV text it handed to the Blob. */
-async function capturedCsv(download) {
+/**
+ * Run `download`, returning the CSV text it handed to the Blob, without the
+ * leading byte-order mark (which has a test of its own). `raw` keeps it.
+ */
+async function capturedCsv(download, { raw = false } = {}) {
   const captured = [];
   globalThis.URL.createObjectURL = () => 'blob:stub';
   globalThis.URL.revokeObjectURL = () => {};
@@ -87,7 +90,7 @@ async function capturedCsv(download) {
   HTMLAnchorElement.prototype.click = () => {};
 
   await download();
-  return captured[0];
+  return raw ? captured[0] : captured[0].replace(/^\uFEFF/, '');
 }
 
 const row = (overrides = {}) => ({
@@ -704,6 +707,68 @@ describe('filtering the table', () => {
 
     expect(document.getElementById('tableSearch').value).toBe('');
     expect(names()).toHaveLength(3);
+  });
+});
+
+describe('exporting a CSV', () => {
+  const compareSegments = async names => {
+    chrome.tabs.query = async () => [
+      { id: 10, url: 'https://www.strava.com/activities/1' },
+      { id: 20, url: 'https://www.strava.com/activities/2' }
+    ];
+    chrome.tabs.sendMessage = async tabId => ({
+      ok: true,
+      data: {
+        activityId: tabId === 10 ? '1' : '2',
+        athleteName: tabId === 10 ? 'Ada' : 'Grace',
+        activityStats: [],
+        segments: names.map((name, i) => ({
+          segmentId: String(i),
+          occurrence: 0,
+          name,
+          link: 'https://www.strava.com/activities/1/segments/1',
+          time: tabId === 10 ? '5:00' : '5:05',
+          rate: '18.0 km/h',
+          index: i
+        }))
+      }
+    });
+
+    document.getElementById('activity1').value = 'https://www.strava.com/activities/1';
+    document.getElementById('activity2').value = 'https://www.strava.com/activities/2';
+    await compareActivities();
+  };
+
+  beforeEach(async () => {
+    await loadPopup();
+  });
+
+  it('keeps a segment name that looks like a formula as text', async () => {
+    // Anyone can name a public segment, and a spreadsheet runs a cell that
+    // starts with =, +, -, @ or a tab, quoted or not.
+    const hostile = ['=HYPERLINK("https://example.com","Click")', '+cmd', '-2+3', '@SUM(A1)', '\tTab'];
+    await compareSegments([...hostile, 'Old La Honda']);
+
+    const lines = (await capturedCsv(() => exportAsCSV())).split('\n').slice(1);
+    const names = lines.map(line => line.match(/^"((?:[^"]|"")*)"/)[1].replace(/""/g, '"'));
+
+    expect(names).toEqual([...hostile.map(name => `'${name}`), 'Old La Honda']);
+  });
+
+  it('leaves the signed deltas it formats itself alone', async () => {
+    await compareSegments(['Old La Honda']);
+
+    const [, first] = (await capturedCsv(() => exportAsCSV())).split('\n');
+    expect(first).toContain('"+0:05"');
+    expect(first).not.toContain("'+");
+  });
+
+  it('starts with a byte-order mark so Excel reads accented names as UTF-8', async () => {
+    await compareSegments(['Côte de Saint-Pierre']);
+
+    const raw = await capturedCsv(() => exportAsCSV(), { raw: true });
+    expect(raw.startsWith('\uFEFF"Segment Name"')).toBe(true);
+    expect(raw).toContain('"Côte de Saint-Pierre"');
   });
 });
 
@@ -1767,6 +1832,9 @@ describe('comparing against your personal records', () => {
 
       if (request.action === 'fetchSegmentHistory') {
         if (overrides.failOn === request.segmentId) throw new Error('network boom');
+        if (overrides.rateLimited && overrides.rateLimited.has(request.segmentId)) {
+          return { ok: false, error: 'Strava is limiting requests (HTTP 429)', rateLimited: true };
+        }
         const time = prBySegmentId[request.segmentId];
         const times = (overrides.historyTimes || {})[request.segmentId] || null;
         return {
@@ -2071,6 +2139,50 @@ describe('comparing against your personal records', () => {
     expect(headers()).not.toContain('Your PR');
     expect(document.getElementById('status').textContent).toContain('No personal records found');
   });
+
+  describe('when Strava limits requests', () => {
+    const historyRequests = () => sent.filter(r => r.action === 'fetchSegmentHistory').map(r => r.segmentId);
+    const status = () => document.getElementById('status');
+    const six = ['5:00', '4:00', '3:00', '2:00', '1:00', '6:00'];
+
+    it('stops asking after the first 429 rather than going through every segment', async () => {
+      const rateLimited = new Set(['100']);
+      await setup({}, { times1: six, times2: six, rateLimited });
+      await loadPersonalRecords();
+
+      // The three already in flight finish; nothing after them is sent.
+      expect(historyRequests()).toEqual(['100', '101', '102']);
+    });
+
+    it('says so, instead of suggesting you are signed out', async () => {
+      await setup({}, { times1: six, times2: six, rateLimited: new Set(['100']) });
+      await loadPersonalRecords();
+
+      expect(status().classList.contains('status-error')).toBe(true);
+      expect(status().textContent).toContain('Strava is limiting requests');
+      expect(status().textContent).not.toContain('signed in');
+      const log = document.getElementById('logContent').textContent;
+      expect(log).toContain('lookup stopped early');
+      // One line for the limit, not one per segment.
+      expect(log).not.toContain('Segment 100:');
+    });
+
+    it('keeps what it read, and asks for the rest on the next click', async () => {
+      const rateLimited = new Set(['100']);
+      await setup({ 101: '3:50' }, { times1: six, times2: six, rateLimited });
+      await loadPersonalRecords();
+      expect(status().textContent).toContain('Found your PR for 1 of 6 segments');
+
+      // Minutes later the limit has lifted. The refused segment is not cached
+      // as a miss, so it is asked for again along with those never sent.
+      rateLimited.clear();
+      sent = [];
+      await loadPersonalRecords();
+
+      expect(historyRequests()).toEqual(['100', '103', '104', '105']);
+      expect(status().classList.contains('status-success')).toBe(true);
+    });
+  });
 });
 
 describe('finding your other activities on these segments', () => {
@@ -2100,7 +2212,7 @@ describe('finding your other activities on these segments', () => {
       efforts: efforts(activityId, seconds)
     })}, { parse: true });</script>`;
 
-  const stub = ({ recent = recentBySegment, tabs } = {}) => {
+  const stub = ({ recent = recentBySegment, tabs, rateLimited = [] } = {}) => {
     sent = [];
     chrome.tabs.query = async () => tabs || [{ id: 10, url: 'https://www.strava.com/activities/1' }];
     chrome.tabs.create = async () => {
@@ -2111,6 +2223,9 @@ describe('finding your other activities on these segments', () => {
       if (tabId === 30) throw new Error('Could not establish connection. Receiving end does not exist.');
       if (request.action === 'ping') return { ok: true };
       if (request.action === 'fetchSegmentHistory') {
+        if (rateLimited.includes(request.segmentId)) {
+          return { ok: false, error: 'Strava is limiting requests (HTTP 429)', rateLimited: true };
+        }
         return { ok: true, pr: { time: '4:00' }, recent: recent[request.segmentId] || [] };
       }
       if (request.action === 'fetchActivityData') {
@@ -2131,6 +2246,16 @@ describe('finding your other activities on these segments', () => {
     await loadPopup();
     document.getElementById('activity1').value = 'https://www.strava.com/activities/1';
     document.getElementById('activity2').value = '';
+  });
+
+  it('says Strava is limiting requests rather than that it found nothing', async () => {
+    stub({ rateLimited: ['100', '101', '102'] });
+    await findMyActivities();
+
+    const status = document.getElementById('status');
+    expect(status.classList.contains('status-error')).toBe(true);
+    expect(status.textContent).toContain('Strava is limiting requests');
+    expect(status.textContent).not.toContain('Could not read your effort history');
   });
 
   it('lists them, most shared segments first, never the activity itself', async () => {
