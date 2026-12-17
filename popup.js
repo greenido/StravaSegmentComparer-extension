@@ -29,6 +29,7 @@ const statusDiv = document.getElementById('status');
 const resultsDiv = document.getElementById('results');
 const exportBtn = document.getElementById('exportBtn');
 const copyBtn = document.getElementById('copyBtn');
+const markdownBtn = document.getElementById('markdownBtn');
 const prBtn = document.getElementById('prBtn');
 const refreshPrBtn = document.getElementById('refreshPrBtn');
 const logContent = document.getElementById('logContent');
@@ -94,6 +95,7 @@ document.addEventListener('DOMContentLoaded', () => {
   swapBtn.addEventListener('click', swapActivities);
   exportBtn.addEventListener('click', exportAsCSV);
   copyBtn.addEventListener('click', copySummary);
+  markdownBtn.addEventListener('click', copyMarkdown);
   imageBtn.addEventListener('click', copySummaryImage);
   recentSelect.addEventListener('change', compareRecent);
   prBtn.addEventListener('click', loadPersonalRecords);
@@ -121,8 +123,50 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   clearBtn.addEventListener('click', clearResults);
 
-  restoreState();
+  const linked = linkedComparisonIds();
+  if (linked) {
+    openLinkedComparison(linked);
+  } else {
+    restoreState();
+  }
 });
+
+/* ------------------------------------------------------------------ *
+ * A comparison named in the URL
+ *
+ * `popup.html?view=tab&compare=123,456` compares those activities as soon as
+ * it opens: what the keyboard shortcut opens, and a link that can be reloaded
+ * or bookmarked to compare the same rides again, freshly read.
+ * ------------------------------------------------------------------ */
+
+/** The ids in the `compare` parameter, or null when there is none. */
+function linkedComparisonIds() {
+  const param = new URLSearchParams(window.location.search).get('compare');
+  if (param === null) return null;
+  return param.split(',').map(id => id.trim()).filter(Boolean);
+}
+
+async function openLinkedComparison(ids) {
+  const data = await chrome.storage.local.get([SHOW_ALL_COLUMNS_KEY, RECENT_COMPARISONS_KEY]);
+  showAllColumns = data[SHOW_ALL_COLUMNS_KEY] === true;
+  renderRecentComparisons(data[RECENT_COMPARISONS_KEY]);
+
+  if (ids.length < 2 || ids.length > MAX_ACTIVITIES || !ids.every(id => /^\d+$/.test(id))) {
+    // The shortcut opens this with whatever it found, so this is its message.
+    showStatus(
+      ids.length < 2 && ids.every(id => /^\d+$/.test(id))
+        ? 'Open two Strava activities in tabs, then press the shortcut again (or fill in the URLs here)'
+        : `This link should name 2 to ${MAX_ACTIVITIES} Strava activity ids`,
+      'error'
+    );
+    if (ids.length === 1 && /^\d+$/.test(ids[0])) activity1Input.value = activityUrl(ids[0]);
+    return;
+  }
+
+  addLogEntry(`Comparing the activities in the link: ${ids.join(', ')}`, 'info');
+  await setActivityFields(ids);
+  await compareActivities();
+}
 
 async function restoreState() {
   const data = await chrome.storage.local.get(STORAGE_KEYS);
@@ -274,22 +318,24 @@ function addExtraActivityField(value = '') {
 }
 
 /**
- * Fill the fields with exactly these activities: a link or a recent pair
- * names two, and a third field left over would quietly make it a different
- * comparison.
+ * Fill the fields with exactly these activities: a recent pair names two, and
+ * a third field left over would quietly make it a different comparison. A
+ * link may name up to five; the ones past two get fields of their own.
  */
 async function setActivityFields(ids) {
   activity1Input.value = activityUrl(ids[0]);
   activity2Input.value = activityUrl(ids[1]);
-  if (extraActivityInputs().length) {
-    extraActivitiesDiv.replaceChildren();
-    renumberExtraActivityFields();
+  const extras = ids.slice(2).map(activityUrl);
+  if (extraActivityInputs().length && !extras.length) {
     addLogEntry('Removed the extra activity fields, to compare these two', 'info');
   }
+  extraActivitiesDiv.replaceChildren();
+  extras.forEach(url => addExtraActivityField(url));
+  renumberExtraActivityFields();
   await chrome.storage.local.set({
     activity1: activity1Input.value,
     activity2: activity2Input.value,
-    [EXTRA_ACTIVITIES_KEY]: []
+    [EXTRA_ACTIVITIES_KEY]: extras
   });
 }
 
@@ -1790,6 +1836,55 @@ function manyColumns(data) {
     });
   });
 
+  // Behind "Show all columns", like their two-activity counterparts: the
+  // popup has room for the times and gaps of five, not for this as well.
+  const value = (array, k, unit) => {
+    const reading = (array || [])[k];
+    return typeof reading === 'number' ? `${Math.round(reading)} ${unit}` : 'N/A';
+  };
+
+  if (hasManyData(data.matched, 'powers')) {
+    names.forEach((name, k) => {
+      columns.push({
+        key: `mpower_${k}`,
+        className: 'col-power',
+        label: () => `Power (${name})`,
+        text: row => value(row.powers, k, 'W')
+      });
+      if (k === 0) return;
+      columns.push({
+        key: `mpdiff_${k}`,
+        className: 'col-diff',
+        label: () => `Power Diff (${name})`,
+        headerTitle: () => `${name}'s average power minus ${names[0]}'s`,
+        text: row => formatPowerDiff((row.powerDiffs || [])[k]),
+        style: row => diffStyle((row.powerDiffs || [])[k], true, 50),
+        mark: row => isImprovement((row.powerDiffs || [])[k], true)
+      });
+    });
+  }
+
+  if (hasManyData(data.matched, 'heartRates')) {
+    names.forEach((name, k) => {
+      columns.push({
+        key: `mhr_${k}`,
+        className: 'col-hr',
+        label: () => `HR (${name})`,
+        text: row => value(row.heartRates, k, 'bpm')
+      });
+      if (k === 0) return;
+      // Unshaded, as in a comparison of two: lower is only good news if the
+      // time held up.
+      columns.push({
+        key: `mhrdiff_${k}`,
+        className: 'col-diff',
+        label: () => `HR Diff (${name})`,
+        headerTitle: () => `${name}'s average heart rate minus ${names[0]}'s`,
+        text: row => formatSignedDiff((row.hrDiffs || [])[k], 'bpm')
+      });
+    });
+  }
+
   return columns;
 }
 
@@ -1843,7 +1938,9 @@ function toggleSort(key) {
   sortState =
     sortState.key === key
       ? { key, direction: sortState.direction === 'asc' ? 'desc' : 'asc' }
-      : { key, direction: DEFAULT_SORT_DIRECTION[key] || (key.startsWith('mdiff_') ? 'desc' : 'asc') };
+      : // Of the per-activity columns, times sort fastest first, the rest
+        // biggest first, as their two-activity counterparts do.
+        { key, direction: DEFAULT_SORT_DIRECTION[key] || (/^m(?!time_)/.test(key) ? 'desc' : 'asc') };
 
   renderComparison(comparison);
 }
@@ -2017,8 +2114,7 @@ function buildDeltaChart(points) {
   const usableWidth = CHART_WIDTH - CHART_PADDING * 2;
   const usableHeight = CHART_HEIGHT - CHART_PADDING * 2;
   const y = value => CHART_PADDING + (usableHeight * (top - value)) / span;
-  const slot = usableWidth / points.length;
-  const barWidth = Math.max(1, slot - Math.min(2, slot * 0.25));
+  const layout = deltaBarLayout(points, usableWidth, 2);
 
   const svg = svgElement('svg', {
     class: 'delta-chart',
@@ -2030,16 +2126,20 @@ function buildDeltaChart(points) {
       `ending at ${formatTimeDiff(values[values.length - 1])}`
   });
 
+  if (layout.positioned) svg.classList.add('delta-chart-positioned');
+
   const zero = y(0);
-  points.forEach((point, index) => {
+  layout.bars.forEach(({ index, x, width, outer }) => {
+    const point = points[index];
     const value = point.cumulative;
     const height = Math.abs(y(value) - zero);
 
     const bar = svgElement('rect', {
-      class: value > 0 ? 'delta-bar delta-bar-loss' : 'delta-bar delta-bar-gain',
-      x: (CHART_PADDING + index * slot).toFixed(1),
+      class:
+        (value > 0 ? 'delta-bar delta-bar-loss' : 'delta-bar delta-bar-gain') + (outer ? ' delta-bar-outer' : ''),
+      x: (CHART_PADDING + x).toFixed(1),
       y: (value > 0 ? y(value) : zero).toFixed(1),
-      width: barWidth.toFixed(1),
+      width: width.toFixed(1),
       // A segment that leaves the running total at zero still gets a hairline,
       // so the bar count matches the segment count.
       height: Math.max(0.5, height).toFixed(1)
@@ -2063,6 +2163,14 @@ function buildDeltaChart(points) {
   );
 
   return svg;
+}
+
+/** What the chart's x axis is, and which side of the line is behind. */
+function deltaChartCaption(points) {
+  const along = deltaBarLayout(points, 1).positioned
+    ? `Running total, each bar where its segment falls in ${getDisplayName(1)}'s ride`
+    : 'Running total along the course';
+  return `${along} · above the line, ${getDisplayName(2)} is behind`;
 }
 
 /**
@@ -2161,7 +2269,8 @@ function renderSummary(data) {
   if (summary.nestedCount) panel.appendChild(nestedToggle(summary.nestedCount));
 
   const charted = excludeNested ? data.matched.filter(row => !row.nestedIn) : data.matched;
-  const chart = buildDeltaChart(cumulativeTimeDeltas(charted));
+  const points = cumulativeTimeDeltas(charted);
+  const chart = buildDeltaChart(points);
   if (chart) {
     const figure = document.createElement('div');
     figure.className = 'delta-chart-figure';
@@ -2169,7 +2278,7 @@ function renderSummary(data) {
 
     const caption = document.createElement('div');
     caption.className = 'delta-chart-caption';
-    caption.textContent = `Running total along the course · above the line, ${getDisplayName(2)} is behind`;
+    caption.textContent = deltaChartCaption(points);
     figure.appendChild(caption);
 
     panel.appendChild(figure);
@@ -2502,7 +2611,7 @@ async function copySummary() {
   return copyText(text);
 }
 
-async function copyText(text) {
+async function copyText(text, what = 'summary') {
   if (!text) {
     showStatus('Nothing to copy yet — compare two activities first', 'error');
     return;
@@ -2510,10 +2619,68 @@ async function copyText(text) {
 
   try {
     await navigator.clipboard.writeText(text);
-    showStatus('Summary copied to the clipboard', 'success');
+    showStatus(`${what[0].toUpperCase()}${what.slice(1)} copied to the clipboard`, 'success');
   } catch (error) {
-    showStatus(`Could not copy the summary: ${error.message}`, 'error');
+    showStatus(`Could not copy the ${what}: ${error.message}`, 'error');
   }
+}
+
+/* ------------------------------------------------------------------ *
+ * The table as Markdown
+ *
+ * For Discord, forums and GitHub, where a pasted table falls apart and an
+ * image cannot be searched or quoted. It is what is on screen: the columns
+ * showing, in the sort and filter left on, under the summary's headline.
+ * ------------------------------------------------------------------ */
+
+/** A cell's text, safe inside a Markdown table row. */
+function markdownCell(value) {
+  return String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    // A backslash first, so the escapes added next are not escaped again.
+    .replace(/\\/g, '\\\\')
+    .replace(/\|/g, '\\|')
+    // Inline HTML renders on GitHub; a segment name is not ours to render.
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/** The summary above the table: the headline for two, the standings for more. */
+function markdownSummary() {
+  if (comparison.athletes) {
+    const names = distinctDisplayNames(comparison.athletes);
+    const text = manySummaryText(summarizeMany(comparison.matched, names.length, { excludeNested }), names);
+    const [heading, ...standings] = text.split('\n');
+    return [`**${markdownCell(heading)}**`, '', ...standings.map(markdownCell)].join('\n');
+  }
+
+  const text = summaryText(summarizeComparison(comparison.matched, { excludeNested }), getDisplayName(1), getDisplayName(2), {
+    excludeNested
+  });
+  return `**${markdownCell(text.split('\n')[0])}**`;
+}
+
+function comparisonMarkdown() {
+  if (!comparison.matched.length) return '';
+
+  const columns = visibleColumns(comparison);
+  const rows = visibleRows(comparison.matched);
+  const line = cells => `| ${cells.map(markdownCell).join(' | ')} |`;
+  // Numbers right-aligned, as in the table; the segment name left.
+  const align = columns.map(column => (column.key === 'name' ? ':---' : '---:'));
+
+  return [
+    markdownSummary(),
+    '',
+    line(columns.map(column => column.label())),
+    `| ${align.join(' | ')} |`,
+    ...rows.map(row => line(columns.map(column => (column.key === 'name' ? row.name : column.text(row)))))
+  ].join('\n');
+}
+
+function copyMarkdown() {
+  return copyText(comparisonMarkdown(), 'table');
 }
 
 /* ------------------------------------------------------------------ *
@@ -2560,7 +2727,7 @@ function summaryCardModel(summary) {
       (summary.evenCount ? `, level on ${summary.evenCount}` : '') +
       (excludeNested && summary.nestedCount ? ` · ${summary.nestedCount} nested left out` : ''),
     points: cumulativeTimeDeltas(charted),
-    chartCaption: `Running total along the course · above the line, ${getDisplayName(2)} is behind`,
+    chartCaption: deltaChartCaption(cumulativeTimeDeltas(charted)),
     losses: summary.biggestLosses.length ? `Biggest losses:  ${list(summary.biggestLosses)}` : null,
     gains: summary.biggestGains.length ? `Biggest gains:  ${list(summary.biggestGains)}` : null,
     prLine: prTotals ? personalRecordTotalsText(prTotals, getDisplayName(1)) : null,
@@ -2595,21 +2762,27 @@ function fitText(ctx, text, maxWidth) {
   return `${cut.trimEnd()}…`;
 }
 
+// A bar that covers others, drawn lighter so those inside it read on top.
+// Matches .delta-bar-outer in the stylesheet.
+const OUTER_BAR_ALPHA = 0.45;
+
 function drawCardChart(ctx, points, top, width) {
   const values = points.map(point => point.cumulative);
   const high = Math.max(0, ...values);
   const low = Math.min(0, ...values);
   const span = high - low || 1;
   const y = value => top + (CARD_CHART_HEIGHT * (high - value)) / span;
-  const slot = width / points.length;
-  const barWidth = Math.max(1, slot - Math.min(4, slot * 0.25));
   const zero = y(0);
 
-  values.forEach((value, index) => {
+  // The same placement as the chart in the popup, so the image says the same.
+  deltaBarLayout(points, width, 4).bars.forEach(({ index, x, width: barWidth, outer }) => {
+    const value = values[index];
     ctx.fillStyle = value > 0 ? CARD_COLORS.loss : CARD_COLORS.gain;
+    ctx.globalAlpha = outer ? OUTER_BAR_ALPHA : 1;
     const barTop = value > 0 ? y(value) : zero;
-    ctx.fillRect(CARD_PADDING + index * slot, barTop, barWidth, Math.max(1, Math.abs(y(value) - zero)));
+    ctx.fillRect(CARD_PADDING + x, barTop, barWidth, Math.max(1, Math.abs(y(value) - zero)));
   });
+  ctx.globalAlpha = 1;
 
   ctx.strokeStyle = CARD_COLORS.zero;
   ctx.lineWidth = 1;

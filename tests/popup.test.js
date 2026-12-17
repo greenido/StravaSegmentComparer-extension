@@ -321,6 +321,59 @@ describe('the summary strip', () => {
     renderComparison({ matched: [row({ time_diff_seconds: 5 })], onlyIn1: [], onlyIn2: [] });
     expect(document.querySelector('.delta-chart')).toBeNull();
   });
+
+  describe('placed by position in the ride', () => {
+    const bar = name =>
+      [...document.querySelectorAll('.delta-chart .delta-bar')].find(rect => rect.querySelector('title').textContent.startsWith(name));
+    const width = rect => Number(rect.getAttribute('width'));
+
+    it("sizes each bar by its segment's stretch of activity 1's ride", () => {
+      renderComparison({
+        matched: [
+          row({ name: 'Long climb', time_diff_seconds: 30, span: { start: 0, end: 600 } }),
+          row({ name: 'Sprint', time_diff_seconds: -5, span: { start: 900, end: 1000 } })
+        ],
+        onlyIn1: [],
+        onlyIn2: []
+      });
+
+      expect(document.querySelector('.delta-chart').classList.contains('delta-chart-positioned')).toBe(true);
+      expect(width(bar('Long climb'))).toBeCloseTo(width(bar('Sprint')) * 6, 0);
+      // The stretch between them, with no segment on it, is left empty.
+      expect(Number(bar('Sprint').getAttribute('x'))).toBeGreaterThan(
+        Number(bar('Long climb').getAttribute('x')) + width(bar('Long climb')) + 50
+      );
+      expect(document.querySelector('.delta-chart-caption').textContent).toContain(
+        "each bar where its segment falls in Activity 1's ride"
+      );
+    });
+
+    it('lightens a segment that has others inside it', () => {
+      renderComparison({
+        matched: [
+          row({ name: 'Full lap', time_diff_seconds: 30, span: { start: 0, end: 1000 } }),
+          row({ name: 'Climb', time_diff_seconds: 10, span: { start: 200, end: 400 } })
+        ],
+        onlyIn1: [],
+        onlyIn2: []
+      });
+
+      expect(bar('Full lap').classList.contains('delta-bar-outer')).toBe(true);
+      expect(bar('Climb').classList.contains('delta-bar-outer')).toBe(false);
+    });
+
+    it('keeps equal slots for a comparison saved without positions', () => {
+      renderComparison({
+        matched: [row({ name: 'A', time_diff_seconds: 5 }), row({ name: 'B', time_diff_seconds: 5, span: { start: 0, end: 9 } })],
+        onlyIn1: [],
+        onlyIn2: []
+      });
+
+      expect(document.querySelector('.delta-chart').classList.contains('delta-chart-positioned')).toBe(false);
+      expect(width(bar('A'))).toBe(width(bar('B')));
+      expect(document.querySelector('.delta-chart-caption').textContent).toMatch(/^Running total along the course/);
+    });
+  });
 });
 
 describe('segments inside other segments', () => {
@@ -609,6 +662,85 @@ describe('opening the comparison in a tab', () => {
     expect(document.getElementById('columnsToggle').classList.contains('hidden')).toBe(true);
 
     window.history.replaceState({}, '', url.pathname);
+  });
+});
+
+describe('a comparison named in the URL', () => {
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) await new Promise(resolve => setTimeout(resolve, 0));
+  };
+  const status = () => document.getElementById('status');
+  const names = () => [...document.querySelectorAll('#segmentsTableBody tr')].map(tr => tr.children[0].textContent);
+  let read;
+
+  const openAt = async (search, store = {}) => {
+    const url = new URL(window.location.href);
+    url.search = search;
+    window.history.replaceState({}, '', url);
+
+    read = [];
+    const tabs = ['1', '2', '3'].map((id, k) => ({ id: 10 * (k + 1), url: `https://www.strava.com/activities/${id}` }));
+    await loadPopup({
+      storage: storageWith(store),
+      tabs: {
+        ...stubChrome().tabs,
+        query: async () => tabs,
+        sendMessage: async (tabId, request) => {
+          if (request.action === 'ping') return { ok: true };
+          const activityId = String(tabId / 10);
+          read.push(activityId);
+          return {
+            ok: true,
+            data: {
+              activityId,
+              athleteName: ['Ada', 'Grace', 'Ken'][tabId / 10 - 1],
+              activityStats: [],
+              segments: [{ segmentId: '7', occurrence: 0, name: 'Fresh climb', link: 'https://www.strava.com/activities/1/segments/1', time: `5:0${tabId / 10}`, rate: '18.0 km/h', index: 0 }]
+            }
+          };
+        }
+      }
+    });
+    await settle();
+  };
+
+  afterEach(() => {
+    window.history.replaceState({}, '', new URL(window.location.href).pathname);
+  });
+
+  it('compares those activities as it opens, not the saved comparison', async () => {
+    await openAt('?view=tab&compare=1,2', {
+      comparisonResults: { matched: [row({ name: 'Saved climb' })], onlyIn1: [], onlyIn2: [] }
+    });
+
+    expect(read.sort()).toEqual(['1', '2']);
+    expect(names()).toEqual(['Fresh climb']);
+    expect(document.getElementById('activity1').value).toBe('https://www.strava.com/activities/1');
+    expect(document.getElementById('activity2').value).toBe('https://www.strava.com/activities/2');
+  });
+
+  it('gives activities past two fields of their own', async () => {
+    await openAt('?view=tab&compare=1,2,3');
+
+    expect(document.getElementById('activity3').value).toBe('https://www.strava.com/activities/3');
+    expect(read.sort()).toEqual(['1', '2', '3']);
+    expect(status().textContent).toContain('ridden in all 3 activities');
+  });
+
+  it('says what is missing when the shortcut found only one activity tab', async () => {
+    await openAt('?view=tab&compare=1');
+
+    expect(read).toEqual([]);
+    expect(status().classList.contains('status-error')).toBe(true);
+    expect(status().textContent).toContain('Open two Strava activities in tabs');
+    expect(document.getElementById('activity1').value).toBe('https://www.strava.com/activities/1');
+  });
+
+  it('refuses ids that are not numbers', async () => {
+    await openAt('?view=tab&compare=1,../settings');
+
+    expect(read).toEqual([]);
+    expect(status().textContent).toContain('should name 2 to 5 Strava activity ids');
   });
 });
 
@@ -1542,6 +1674,111 @@ describe('copying the summary', () => {
     await copy();
 
     expect(status().textContent).toBe('Could not copy the summary: Document is not focused.');
+  });
+});
+
+describe('copying the table as Markdown', () => {
+  let copied;
+
+  const copy = async () => {
+    document.getElementById('markdownBtn').click();
+    for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 0));
+  };
+  const status = () => document.getElementById('status');
+
+  const compare = async (segments, { extra = false } = {}) => {
+    const ids = extra ? [10, 20, 30] : [10, 20];
+    chrome.tabs.query = async () => ids.map(id => ({ id, url: `https://www.strava.com/activities/${id / 10}` }));
+    chrome.tabs.sendMessage = async tabId => ({
+      ok: true,
+      data: {
+        activityId: String(tabId / 10),
+        athleteName: { 10: 'Ada', 20: 'Grace', 30: 'Ken' }[tabId],
+        activityStats: [],
+        segments: segments.map(([name, ...times], i) => ({
+          segmentId: String(100 + i),
+          occurrence: 0,
+          name,
+          link: 'https://www.strava.com/activities/1/segments/1',
+          time: times[tabId / 10 - 1],
+          rate: '18.0 km/h',
+          index: i
+        }))
+      }
+    });
+    document.getElementById('activity1').value = 'https://www.strava.com/activities/1';
+    document.getElementById('activity2').value = 'https://www.strava.com/activities/2';
+    if (extra) document.getElementById('addActivityBtn').click();
+    if (extra) document.getElementById('activity3').value = 'https://www.strava.com/activities/3';
+    await compareActivities();
+  };
+
+  beforeEach(async () => {
+    await loadPopup();
+    copied = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async text => copied.push(text) },
+      configurable: true
+    });
+  });
+
+  it('copies the columns on screen under the summary headline', async () => {
+    await compare([['Old La Honda', '18:20', '18:35'], ['Kings Mountain', '10:00', '9:50']]);
+    await copy();
+
+    expect(copied[0]).toBe(
+      [
+        '**Grace was 0:05 slower than Ada across 2 matched segments**',
+        '',
+        '| Segment Name | Time (Ada) | Time (Grace) | Time Diff | Time Diff % | Speed Diff |',
+        '| :--- | ---: | ---: | ---: | ---: | ---: |',
+        '| Old La Honda | 18:20 | 18:35 | +0:15 | +1.4% | 0.0 km/h |',
+        '| Kings Mountain | 10:00 | 9:50 | -0:10 | -1.7% | 0.0 km/h |'
+      ].join('\n')
+    );
+    expect(status().textContent).toBe('Table copied to the clipboard');
+  });
+
+  it('follows the sort, the filter and the columns toggle', async () => {
+    await compare([['Old La Honda', '18:20', '18:35'], ['Kings Mountain', '10:00', '9:50'], ['Kings Ridge', '3:00', '3:30']]);
+    const search = document.getElementById('tableSearch');
+    search.value = 'kings';
+    search.dispatchEvent(new Event('input'));
+    // Time Diff, slowest first.
+    [...document.querySelectorAll('#segmentsTable thead th')].find(th => th.textContent.startsWith('Time Diff')).click();
+    document.getElementById('columnsToggle').click();
+    await copy();
+
+    const lines = copied[0].split('\n');
+    expect(lines[2]).toContain('| Speed (Ada) |');
+    expect(lines.slice(4).map(line => line.split(' | ')[0])).toEqual(['| Kings Ridge', '| Kings Mountain']);
+  });
+
+  it('keeps a pipe or markup in a segment name from breaking the table', async () => {
+    await compare([['Up | Down <b>loop</b>', '5:00', '5:10']]);
+    await copy();
+
+    const row = copied[0].split('\n')[4];
+    expect(row.startsWith('| Up \\| Down &lt;b&gt;loop&lt;/b&gt; | 5:00 |')).toBe(true);
+    // One more cell separator than columns, so the row still lines up.
+    expect(row.split(/(?<!\\)\|/).length - 2).toBe(6);
+  });
+
+  it('puts the standings above the table for three or more', async () => {
+    await compare([['Old La Honda', '18:20', '18:35', '18:00']], { extra: true });
+    await copy();
+
+    const lines = copied[0].split('\n');
+    expect(lines[0]).toBe('**Across 1 segment ridden by all 3:**');
+    expect(lines[2]).toMatch(/^1\. Ken/);
+    expect(copied[0]).toContain('| Diff (Grace) |');
+  });
+
+  it('says there is nothing to copy before a comparison', async () => {
+    await copy();
+
+    expect(copied).toEqual([]);
+    expect(status().textContent).toContain('Nothing to copy yet');
   });
 });
 
@@ -2554,6 +2791,66 @@ describe('copying the summary as an image', () => {
   });
 });
 
+describe('the gap chart in the image', () => {
+  const realGetContext = HTMLCanvasElement.prototype.getContext;
+  const realToBlob = HTMLCanvasElement.prototype.toBlob;
+  let bars;
+
+  beforeEach(() => {
+    bars = [];
+    HTMLCanvasElement.prototype.getContext = () => {
+      const ctx = {
+        fillStyle: null,
+        globalAlpha: 1,
+        scale: () => {},
+        beginPath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        stroke: () => {},
+        setLineDash: () => {},
+        measureText: text => ({ width: text.length * 7 }),
+        fillText: () => {},
+        fillRect: (x, y, width) => {
+          if (ctx.fillStyle === '#dc2626' || ctx.fillStyle === '#16a34a') bars.push({ x, width, alpha: ctx.globalAlpha });
+        }
+      };
+      return ctx;
+    };
+    HTMLCanvasElement.prototype.toBlob = done => done({ type: 'image/png' });
+    globalThis.ClipboardItem = class {};
+    Object.defineProperty(navigator, 'clipboard', { value: { write: async () => {} }, configurable: true });
+  });
+
+  afterEach(() => {
+    HTMLCanvasElement.prototype.getContext = realGetContext;
+    HTMLCanvasElement.prototype.toBlob = realToBlob;
+  });
+
+  it('places the bars as the popup does', async () => {
+    await loadPopup({
+      storage: storageWith({
+        comparisonResults: {
+          matched: [
+            row({ name: 'Full lap', time_diff_seconds: 30, span: { start: 0, end: 1000 } }),
+            row({ name: 'Climb', time_diff_seconds: 10, span: { start: 200, end: 400 } })
+          ]
+        }
+      })
+    });
+    for (let i = 0; i < 10; i++) await new Promise(resolve => setTimeout(resolve, 0));
+
+    document.getElementById('imageBtn').click();
+    for (let i = 0; i < 10; i++) await new Promise(resolve => setTimeout(resolve, 0));
+
+    // The lap first and lighter, then the climb inside it at a fifth the width.
+    expect(bars).toHaveLength(2);
+    expect(bars[0].alpha).toBeLessThan(1);
+    expect(bars[1].alpha).toBe(1);
+    expect(bars[1].width * 5).toBeCloseTo(bars[0].width, 5);
+    expect(bars[1].x - bars[0].x).toBeCloseTo(bars[0].width / 5, 5);
+  });
+});
+
 describe('more than two activities', () => {
   const settle = async () => {
     for (let i = 0; i < 10; i++) await new Promise(resolve => setTimeout(resolve, 0));
@@ -2573,6 +2870,8 @@ describe('more than two activities', () => {
     3: ['4:55', '2:05', '0:58'],
     4: ['5:20', '2:10']
   };
+  // Power and heart rate per activity and segment, for the suites that want them.
+  let readings = {};
 
   const open = async (saved = {}) => {
     store = { ...saved };
@@ -2594,7 +2893,8 @@ describe('more than two activities', () => {
                 segmentId: String(i + 1),
                 occurrence: 0,
                 name: `Segment ${i + 1}`,
-                time
+                time,
+                ...((readings[tabId] || [])[i] || {})
               }))
             }
           };
@@ -2613,6 +2913,75 @@ describe('more than two activities', () => {
     });
   };
   const url = id => `https://www.strava.com/activities/${id}`;
+
+  describe('power and heart rate', () => {
+    beforeEach(async () => {
+      readings = {
+        1: [{ power: '250 W', heartRate: '150 bpm' }, { power: '300 W', heartRate: '160 bpm' }],
+        2: [{ power: '240 W', heartRate: '155 bpm' }, { power: '320 W' }],
+        // Ken has no power meter.
+        3: [{ heartRate: '140 bpm' }, { heartRate: '150 bpm' }]
+      };
+      await open();
+      fill([url(1), url(2), url(3)]);
+      await compareActivities();
+    });
+
+    afterEach(() => {
+      readings = {};
+    });
+
+    const column = label => {
+      // The active sort column carries its arrow after the label.
+      const index = headers().findIndex(text => text.replace(/[▲▼]$/, '') === label);
+      return [...document.querySelectorAll('#segmentsTableBody tr')].map(tr => tr.children[index]);
+    };
+
+    it('stays behind Show all columns, as for two', () => {
+      expect(headers().some(label => label.startsWith('Power'))).toBe(false);
+
+      document.getElementById('columnsToggle').click();
+      expect(headers().slice(6)).toEqual([
+        'Power (Ada)',
+        'Power (Grace)',
+        'Power Diff (Grace)',
+        'Power (Ken)',
+        'Power Diff (Ken)',
+        'HR (Ada)',
+        'HR (Grace)',
+        'HR Diff (Grace)',
+        'HR (Ken)',
+        'HR Diff (Ken)'
+      ]);
+    });
+
+    it('gives each activity its reading and its difference from activity 1', () => {
+      document.getElementById('columnsToggle').click();
+
+      expect(column('Power (Grace)').map(td => td.textContent)).toEqual(['240 W', '320 W', 'N/A']);
+      expect(column('Power Diff (Grace)')[0].firstChild.textContent).toBe('-10 W');
+      expect(column('Power Diff (Grace)')[1].style.backgroundColor).toContain('34, 197, 94');
+      // No power meter is unknown, not zero.
+      expect(column('Power Diff (Ken)')[0].textContent).toBe('N/A');
+      expect(column('HR Diff (Ken)').map(td => td.textContent)).toEqual(['-10 bpm', '-10 bpm', 'N/A']);
+      // Heart rate stays unshaded.
+      expect(column('HR Diff (Ken)')[0].style.backgroundColor).toBe('');
+    });
+
+    it('sorts by a power diff, biggest first', () => {
+      document.getElementById('columnsToggle').click();
+      [...document.querySelectorAll('#segmentsTable thead th')].find(th => th.textContent === 'Power Diff (Grace)').click();
+
+      expect(column('Power Diff (Grace)').map(td => td.firstChild.textContent)).toEqual(['+20 W', '-10 W', 'N/A']);
+    });
+
+    it('puts them in the CSV', async () => {
+      const csv = await capturedCsv(() => exportAsCSV());
+      const [header, first] = csv.split('\n');
+      expect(header).toContain('"Power Diff (Grace)","Power (Ken)"');
+      expect(first).toContain('"250 W","240 W","-10 W","N/A","N/A","150 bpm","155 bpm","+5 bpm","140 bpm","-10 bpm"');
+    });
+  });
 
   describe('the extra fields', () => {
     it('adds fields for activities 3 to 5, then stops offering more', async () => {

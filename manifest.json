@@ -16,6 +16,14 @@
   "background": {
     "service_worker": "background.js"
   },
+  "commands": {
+    "compare-recent-tabs": {
+      "suggested_key": {
+        "default": "Alt+Shift+C"
+      },
+      "description": "Compare the Strava activity tab you are on with the one you used before it"
+    }
+  },
   "content_scripts": [
     {
       "matches": ["https://www.strava.com/*"],
