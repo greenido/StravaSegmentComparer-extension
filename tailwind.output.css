@@ -354,6 +354,96 @@ body {
   padding: 0.625rem 0.75rem;
 }
 
+/* Sharing and release-notes links at the foot of the help panel. */
+.help-links {
+  border-top: 1px solid #f3f4f6;
+  padding-top: 0.5rem;
+  display: grid;
+  gap: 0.375rem;
+}
+
+.help-links a { color: #fc4c02; text-decoration: underline; }
+
+.help-share {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.help-share .help-share__btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid rgba(252, 76, 2, 0.35);
+  border-radius: 9999px;
+  background: #ffffff;
+  color: #c2410c;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.help-share .help-share__btn:hover { background: rgba(252, 76, 2, 0.08); }
+.help-share .help-share__btn:focus-visible { outline: 2px solid #fc4c02; outline-offset: 1px; }
+
+/* The one-time rating request: a small card, not a modal, in the corner. */
+.rate-prompt {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 50;
+  width: 17rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid rgba(252, 76, 2, 0.3);
+  border-radius: 0.5rem;
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+.rate-prompt.hidden { display: none; }
+
+.rate-prompt__title {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: #374151;
+  padding-right: 1.25rem;
+}
+
+.rate-prompt__text {
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  color: #4b5563;
+}
+
+.rate-prompt__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.625rem;
+}
+
+.rate-prompt__later,
+.rate-prompt__close {
+  background: none;
+  border: none;
+  color: #6b7280;
+  cursor: pointer;
+}
+
+.rate-prompt__later { font-size: 0.75rem; text-decoration: underline; }
+
+.rate-prompt__close {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.5rem;
+  font-size: 1.125rem;
+  line-height: 1;
+}
+
+.rate-prompt__later:hover,
+.rate-prompt__close:hover { color: #111827; }
+
 .log-header {
   color: #fc4c02;
   font-size: 0.875rem;
@@ -1031,6 +1121,13 @@ th.sortable:focus {
   }
   .help-panel { background: linear-gradient(180deg, rgba(252, 76, 2, 0.08) 0%, #1f2937 42%); }
   .help-panel__steps { background: #111827; border-color: #374151; }
+  .help-links { border-top-color: #374151; }
+  .help-links a { color: #fdba74; }
+  .help-share .help-share__btn { background: #111827; color: #fdba74; }
+  .rate-prompt { background: #1f2937; border-color: rgba(252, 76, 2, 0.4); }
+  .rate-prompt__title { color: #f3f4f6; }
+  .rate-prompt__text, .rate-prompt__later, .rate-prompt__close { color: #9ca3af; }
+  .rate-prompt__later:hover, .rate-prompt__close:hover { color: #f9fafb; }
   .log-header { border-bottom-color: #374151; }
   .log-content { background-color: #0b1120; }
 

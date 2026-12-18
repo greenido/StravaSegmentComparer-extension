@@ -2666,6 +2666,143 @@ describe('recent comparisons', () => {
   });
 });
 
+describe('sharing and release links in the help panel', () => {
+  const STORE = 'https://chromewebstore.google.com/detail/strava-segment-comparator/pmonmdmnhikbkjjcggjaglmfkjhmcefm';
+
+  beforeEach(async () => {
+    await loadPopup();
+  });
+
+  it('links to the store page and the GitHub releases, each in a new tab', () => {
+    const store = document.getElementById('storeLink');
+    const releases = document.getElementById('releasesLink');
+    expect(store.getAttribute('href')).toBe(STORE);
+    expect(releases.getAttribute('href')).toBe('https://github.com/greenido/StravaSegmentComparer-extension/releases');
+    for (const link of [store, releases]) {
+      expect(link.target).toBe('_blank');
+      expect(link.rel).toContain('noopener');
+    }
+  });
+
+  it('puts the store page in every share link', () => {
+    const links = [...document.querySelectorAll('.help-share a')];
+    expect(links).toHaveLength(3);
+    links.forEach(link => expect(decodeURIComponent(link.getAttribute('href'))).toContain(STORE));
+  });
+
+  it('copies the store link', async () => {
+    const copied = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async text => copied.push(text) },
+      configurable: true
+    });
+
+    document.getElementById('copyStoreLinkBtn').click();
+    for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(copied).toEqual([STORE]);
+    expect(document.getElementById('status').textContent).toBe('Store link copied to the clipboard');
+  });
+});
+
+describe('asking for a rating, once', () => {
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await new Promise(resolve => setTimeout(resolve, 0));
+  };
+  const prompt = () => document.getElementById('ratePrompt');
+  const shown = () => !prompt().classList.contains('hidden');
+  let store;
+  let created;
+  let commonSegment;
+
+  const open = async (saved = {}) => {
+    store = { ...saved };
+    created = [];
+    commonSegment = true;
+    await loadPopup({
+      storage: storageWith(store),
+      tabs: {
+        ...stubChrome().tabs,
+        query: async () => [
+          { id: 1, url: 'https://www.strava.com/activities/1' },
+          { id: 2, url: 'https://www.strava.com/activities/2' }
+        ],
+        create: async options => {
+          created.push(options);
+          return { id: 9 };
+        },
+        sendMessage: async (tabId, request) => {
+          if (request.action === 'ping') return { ok: true };
+          const segmentId = commonSegment ? '1' : String(tabId * 10);
+          return {
+            ok: true,
+            data: {
+              title: `Ride ${tabId} | Ride | Strava`,
+              athleteName: 'Ada',
+              activityStats: [],
+              segments: [{ segmentId, occurrence: 0, name: 'Climb', time: `5:0${tabId}` }]
+            }
+          };
+        }
+      }
+    });
+    await settle();
+    document.getElementById('activity1').value = 'https://www.strava.com/activities/1';
+    document.getElementById('activity2').value = 'https://www.strava.com/activities/2';
+  };
+
+  it('waits for the third comparison', async () => {
+    await open();
+    await compareActivities();
+    await compareActivities();
+    expect(shown()).toBe(false);
+
+    await compareActivities();
+    expect(shown()).toBe(true);
+    expect(store.ratePrompt).toEqual({ comparisons: 3, asked: true });
+  });
+
+  it('does not count a comparison with no segments in common', async () => {
+    await open({ ratePrompt: { comparisons: 2, asked: false } });
+    commonSegment = false;
+    await compareActivities();
+    expect(shown()).toBe(false);
+    expect(store.ratePrompt).toEqual({ comparisons: 2, asked: false });
+  });
+
+  it('opens the review page in a new tab and goes away', async () => {
+    await open({ ratePrompt: { comparisons: 2, asked: false } });
+    await compareActivities();
+
+    document.getElementById('ratePromptRate').click();
+    expect(created).toEqual([{ url: `${document.getElementById('storeLink').href}/reviews` }]);
+    expect(shown()).toBe(false);
+  });
+
+  it('goes away on No thanks, the close button or Escape', async () => {
+    for (const close of [
+      () => document.getElementById('ratePromptDismiss').click(),
+      () => document.getElementById('ratePromptClose').click(),
+      () => prompt().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    ]) {
+      await open({ ratePrompt: { comparisons: 2, asked: false } });
+      await compareActivities();
+      expect(shown()).toBe(true);
+      close();
+      expect(shown()).toBe(false);
+      expect(created).toEqual([]);
+    }
+  });
+
+  it('never asks again once asked, even unanswered', async () => {
+    await open({ ratePrompt: { comparisons: 3, asked: true } });
+    await compareActivities();
+    await compareActivities();
+    expect(shown()).toBe(false);
+    expect(store.ratePrompt).toEqual({ comparisons: 3, asked: true });
+  });
+});
+
 describe('your PRs added up', () => {
   const settle = async () => {
     for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 0));

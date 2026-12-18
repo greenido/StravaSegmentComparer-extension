@@ -66,7 +66,7 @@ collect(manifest);
 
 const popup = await readFile(resolve(output, "popup.html"), "utf8");
 for (const [, href] of popup.matchAll(/(?:src|href)="([^"]+)"/g)) {
-  if (!/^https?:/.test(href)) references.add(href);
+  if (!/^(https?|mailto):/.test(href)) references.add(href);
 }
 
 const missing = [...references].filter((file) => !existsSync(resolve(output, file)));

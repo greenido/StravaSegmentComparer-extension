@@ -48,6 +48,9 @@ const imageBtn = document.getElementById('imageBtn');
 const recentSelect = document.getElementById('recentSelect');
 const extraActivitiesDiv = document.getElementById('extraActivities');
 const addActivityBtn = document.getElementById('addActivityBtn');
+const storeLink = document.getElementById('storeLink');
+const copyStoreLinkBtn = document.getElementById('copyStoreLinkBtn');
+const ratePrompt = document.getElementById('ratePrompt');
 
 let logEntries = [];
 
@@ -113,6 +116,14 @@ document.addEventListener('DOMContentLoaded', () => {
       e.preventDefault();
       toggleHelpSection();
     }
+  });
+
+  copyStoreLinkBtn.addEventListener('click', () => copyText(storeLink.href, 'store link'));
+  document.getElementById('ratePromptRate').addEventListener('click', rateExtension);
+  document.getElementById('ratePromptDismiss').addEventListener('click', hideRatePrompt);
+  document.getElementById('ratePromptClose').addEventListener('click', hideRatePrompt);
+  ratePrompt.addEventListener('keydown', e => {
+    if (e.key === 'Escape') hideRatePrompt();
   });
 
   openTabBtn.addEventListener('click', openInTab);
@@ -809,7 +820,10 @@ async function readAndCompare() {
     resultsDiv.classList.remove('hidden');
 
     await saveComparison();
-    if (comparison.matched.length) await rememberRecent(activity1Data, activity2Data);
+    if (comparison.matched.length) {
+      await rememberRecent(activity1Data, activity2Data);
+      await maybeAskForRating();
+    }
   } catch (error) {
     showStatus(`Error: ${error.message}`, 'error');
   }
@@ -867,6 +881,7 @@ async function readAndCompareMany(urls) {
     displayStatsComparison([], []);
     resultsDiv.classList.remove('hidden');
     await saveComparison();
+    if (rows.length) await maybeAskForRating();
   } catch (error) {
     showStatus(`Error: ${error.message}`, 'error');
   }
@@ -2871,6 +2886,42 @@ async function copySummaryImage() {
     downloadBlob(blob, 'strava_segment_comparison.png');
     showStatus(`Could not copy the image (${error.message}), so it was downloaded instead`, 'info');
   }
+}
+
+/* ------------------------------------------------------------------ *
+ * Asking for a rating
+ *
+ * Once, ever: after the third comparison that found segments in common, when
+ * the extension has shown what it does. It is marked as asked the moment it
+ * shows, so closing the popup without answering does not bring it back.
+ * ------------------------------------------------------------------ */
+
+const RATE_PROMPT_KEY = 'ratePrompt';
+const RATE_PROMPT_AFTER = 3;
+const REVIEW_URL = 'https://chromewebstore.google.com/detail/strava-segment-comparator/pmonmdmnhikbkjjcggjaglmfkjhmcefm/reviews';
+
+async function maybeAskForRating() {
+  const data = await chrome.storage.local.get(RATE_PROMPT_KEY);
+  const state = data[RATE_PROMPT_KEY] || { comparisons: 0, asked: false };
+  if (state.asked) return;
+
+  const comparisons = state.comparisons + 1;
+  const asked = comparisons >= RATE_PROMPT_AFTER;
+  await chrome.storage.local.set({ [RATE_PROMPT_KEY]: { comparisons, asked } });
+
+  if (asked) {
+    ratePrompt.classList.remove('hidden');
+    document.getElementById('ratePromptRate').focus();
+  }
+}
+
+function rateExtension() {
+  chrome.tabs.create({ url: REVIEW_URL });
+  hideRatePrompt();
+}
+
+function hideRatePrompt() {
+  ratePrompt.classList.add('hidden');
 }
 
 /* ------------------------------------------------------------------ *
