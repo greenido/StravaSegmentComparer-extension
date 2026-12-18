@@ -1,5 +1,20 @@
 # Changelog
 
+## Version 2.14 - Share it and rate it
+
+### 🆕 Improvements
+
+- **Share with friends**: the help panel links to the Chrome Web Store page,
+  with Copy link, X, WhatsApp and Email buttons
+- **Release notes**: the help panel links to the releases on GitHub
+- **One rating request**: after your third comparison with segments in common,
+  a small card asks once for a rating on the Chrome Web Store, opening the
+  review page in a new tab. It never asks again, whatever you answer
+
+### 🔧 Fixes and internals
+
+- The build's missing-file check skips `mailto:` links, as it does web links
+
 ## Version 2.13 - Markdown, dark mode and a shortcut
 
 ### 🆕 Improvements
