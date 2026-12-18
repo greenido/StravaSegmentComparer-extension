@@ -53,6 +53,33 @@
         <p class="text-xs text-gray-500">
           <strong>Note:</strong> If no tabs are detected, you can still enter URLs manually. The extension scans all open browser tabs to find Strava activity pages.
         </p>
+        <div class="help-links">
+          <p>
+            <strong>Love it?</strong> Share it with friends:
+            <a id="storeLink" href="https://chromewebstore.google.com/detail/strava-segment-comparator/pmonmdmnhikbkjjcggjaglmfkjhmcefm" target="_blank" rel="noopener noreferrer">Chrome Web Store page</a>
+          </p>
+          <div class="help-share">
+            <button id="copyStoreLinkBtn" type="button" class="help-share__btn">Copy link</button>
+            <a class="help-share__btn" href="https://x.com/intent/tweet?text=Compare%20two%20Strava%20activities%20segment%20by%20segment%20with%20Strava%20Segment%20Comparator&amp;url=https%3A%2F%2Fchromewebstore.google.com%2Fdetail%2Fstrava-segment-comparator%2Fpmonmdmnhikbkjjcggjaglmfkjhmcefm" target="_blank" rel="noopener noreferrer">Share on X</a>
+            <a class="help-share__btn" href="https://wa.me/?text=Compare%20two%20Strava%20activities%20segment%20by%20segment%3A%20https%3A%2F%2Fchromewebstore.google.com%2Fdetail%2Fstrava-segment-comparator%2Fpmonmdmnhikbkjjcggjaglmfkjhmcefm" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+            <a class="help-share__btn" href="mailto:?subject=Strava%20Segment%20Comparator&amp;body=Compare%20two%20Strava%20activities%20segment%20by%20segment%3A%20https%3A%2F%2Fchromewebstore.google.com%2Fdetail%2Fstrava-segment-comparator%2Fpmonmdmnhikbkjjcggjaglmfkjhmcefm">Email</a>
+          </div>
+          <p>
+            <strong>What's new:</strong>
+            <a id="releasesLink" href="https://github.com/greenido/StravaSegmentComparer-extension/releases" target="_blank" rel="noopener noreferrer">Release notes on GitHub</a>
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Asked once, after the third successful comparison; see maybeAskForRating. -->
+    <div id="ratePrompt" class="rate-prompt hidden" role="dialog" aria-labelledby="ratePromptTitle" aria-describedby="ratePromptText">
+      <button id="ratePromptClose" type="button" class="rate-prompt__close" aria-label="Close">&times;</button>
+      <p id="ratePromptTitle" class="rate-prompt__title">Enjoying Segment Comparator?</p>
+      <p id="ratePromptText" class="rate-prompt__text">A quick rating or comment on the Chrome Web Store helps other athletes find it.</p>
+      <div class="rate-prompt__actions">
+        <button id="ratePromptRate" type="button" class="btn text-xs py-1 px-3">Rate it ⭐</button>
+        <button id="ratePromptDismiss" type="button" class="rate-prompt__later">No thanks</button>
       </div>
     </div>
     
