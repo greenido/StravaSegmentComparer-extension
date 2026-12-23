@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased - Ghost race
+## Version 2.15 - Ghost race
 
 ### 🆕 Improvements
 
