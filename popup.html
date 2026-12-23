@@ -50,6 +50,7 @@
           </ol>
         </div>
         <p><strong>Shortcut:</strong> Press Alt+Shift+C (Option+Shift+C on a Mac) on a Strava activity tab to compare it with the one you used before it, in a tab of its own. Change the key at chrome://extensions/shortcuts</p>
+        <p><strong>Ghost race:</strong> After comparing two activities, click ▶ next to a segment to replay it as a race, or "Race the whole ride" in the summary</p>
         <p class="text-xs text-gray-500">
           <strong>Note:</strong> If no tabs are detected, you can still enter URLs manually. The extension scans all open browser tabs to find Strava activity pages.
         </p>
@@ -204,6 +205,9 @@
 
       <div id="summarySection"></div>
 
+      <!-- The ghost race; see race-view.js. -->
+      <section id="raceSection" class="race-panel hidden" aria-labelledby="raceTitle"></section>
+
       <div class="columns-toggle-row">
         <button id="columnsToggle" type="button" class="columns-toggle hidden" aria-pressed="false" aria-controls="segmentsTable"></button>
       </div>
@@ -233,6 +237,8 @@
 
   <script src="utils.js"></script>
   <script src="extractor.js"></script>
+  <script src="race.js"></script>
+  <script src="race-view.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

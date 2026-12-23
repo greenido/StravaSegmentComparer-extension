@@ -476,7 +476,10 @@ function compareSegmentLists(segments1, segments2) {
       achievement_2: achievementLabel(segment2.achievement),
       nestedIn: segment1.nestedIn || null,
       // Where activity 1's effort sits in its ride, for the gap chart.
-      span: segment1.span || null
+      span: segment1.span || null,
+      // Where each effort sits in its own recording, for the ghost race.
+      samples_1: segment1.samples || null,
+      samples_2: segment2.samples || null
     });
   });
 

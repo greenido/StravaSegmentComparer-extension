@@ -583,6 +583,7 @@ describe('where an effort sits in the activity', () => {
   it('prefers the stream indices when Strava sends them', () => {
     const [segment] = extractSegments(page([{ ...base, start_index: 100, end_index: 900 }]), '1');
     expect(segment.span).toEqual({ start: 100, end: 900 });
+    expect(segment.samples).toEqual({ start: 100, end: 900 });
   });
 
   it('falls back to the effort start time and duration', () => {
@@ -592,6 +593,8 @@ describe('where an effort sits in the activity', () => {
     );
     const start = Date.parse('2026-05-01T07:00:00Z') / 1000;
     expect(segment.span).toEqual({ start, end: start + 600 });
+    // Seconds, not positions in the recording.
+    expect(segment.samples).toBeNull();
   });
 
   it('is null when the payload says nothing about position', () => {

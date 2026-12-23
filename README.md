@@ -36,6 +36,7 @@ If you have questions or issues, please open an issue on GitHub.
 - **Your history**: Where this effort ranks among all your efforts on the segment, with a sparkline of your times and your best marked — from the same lookup as the PRs, so it costs no extra requests
 - **Form**: Reads each time change against the heart-rate change behind it — Fitness, Effort, Even, Easier, Slower or Fading
 - **Where the gap opened up**: A bar per segment in course order showing the running total, so you can see whether the time went in one place or everywhere
+- **Ghost race**: Click ▶ next to a segment to replay it as if both had started together: two markers on the climb's profile, a live gap in time and distance, each rider's speed, power and heart rate, and where the gap moved most. “Race the whole ride” runs the segments you share end to end, with no road raced twice. Second by second where Strava has both recordings, at average speed (and labelled so) where it does not
 - **Overlapping segments**: Segments that sit inside another are marked, and the summary can leave them out so no stretch of road is counted twice
 - **My Activities Here**: Lists your other activities on activity 1's segments, most shared first; click one to compare against it
 - **Unmatched segments**: Segments that only one activity has are listed rather than dropped
@@ -317,6 +318,8 @@ Files:
 - `content-script.js`: request/response bridge on strava.com — extract this page, fetch and read another activity, or look up your effort history on a segment (your PR and recent activities there; the segment page is the fallback for the PR). It only fetches from an allowlist of paths, and waits for the segments table with a `MutationObserver` instead of a fixed sleep
 - `popup.js`: tab detection, route selection, comparison, rendering, CSV export. The table's columns are declared once in `COLUMNS`, which drives the headers, the cells and the CSV together
 - `utils.js`: pure parsing and comparison helpers (times, speeds, paces, power, heart rate, VAM, distances, segment matching, sorting, summary, ranking your activities)
+- `race.js`: the ghost race's maths, pure like `utils.js`: cutting an effort out of a recording, lining two up, the gap at any moment, and choosing segments that do not overlap. Strava trims a recording when the athlete hides their start but still counts positions from the true start, so `streamOffset` works out the difference from the efforts' known times and lengths
+- `race-view.js`: the ghost race panel. Recordings come from `/activities/{id}/streams` through a Strava tab, without GPS coordinates, and are kept in memory only
 - `background.js`: MV3 service worker. Closes the background tabs a popup opened if the popup is closed before it could, and handles the keyboard shortcut, picking the tabs with `utils.js`'s `pickActivityTabPair`
 
 ## Development
@@ -361,6 +364,8 @@ Project structure (selected):
 - Reads only Strava activity pages and the URLs of your open Strava tabs (for
   auto-detection). The extension holds no `tabs` permission, so tabs on other
   sites are invisible to it — `host_permissions` limits it to `www.strava.com`
+- A ghost race reads both activities' time, distance, altitude, power and heart rate
+  from Strava. It does not ask for GPS coordinates, and none of it is stored
 - Comparison results are stored with `chrome.storage.local` to auto-restore the last view
 
 ## Troubleshooting
@@ -379,6 +384,7 @@ Project structure (selected):
 - “Could not copy the summary”: the browser refused clipboard access, usually because the popup lost focus. Click into the popup and try again
 - “Strava is limiting requests”: too many lookups in a short time. Wait a few minutes and click again; segments already read are not asked for again
 - “Strava did not answer within 20 s”: the connection stalled. Check you can open Strava in a tab, then try again
+- “Racing at average speeds”: Strava had no second-by-second recording for one of the activities (a manual entry, say), or it did not line up with the segment times. If the comparison was saved by an older version, click “Compare Activities” again
 - Your PR or history looks out of date: it is cached for a day. Click “Refresh my PRs”
 - If the popup shows stale data, click “Clear” to reset and re-run the comparison
 - The activity log in the popup names the route used for each activity, which is the fastest way to see where a comparison went wrong

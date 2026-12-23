@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased - Ghost race
+
+### 🆕 Improvements
+
+- **Ghost race**: ▶ next to a segment replays it as if both had started
+  together, with a live gap, each rider's speed, power and heart rate, and the
+  stretch where the gap moved most. Play, pause, scrub, and 1× to 256× speed
+- **Race the whole ride**: the segments you share, end to end, leaving out
+  overlaps so that no road is raced twice
+- Second by second from Strava's own recordings, one request per activity.
+  Where there is none, the race runs at average speeds and says so. No new
+  permission, no GPS coordinates read, nothing stored
+
 ## Version 2.14 - Share it and rate it
 
 ### 🆕 Improvements

@@ -351,6 +351,7 @@ async function setActivityFields(ids) {
 }
 
 async function clearResults() {
+  closeRace({ forget: true });
   await chrome.storage.local.remove('comparisonResults');
 
   comparison = { matched: [], onlyIn1: [], onlyIn2: [] };
@@ -798,6 +799,7 @@ async function readAndCompare() {
     logStatsSource(1, activity1Data);
     logStatsSource(2, activity2Data);
 
+    closeRace({ forget: true });
     rateLabel = rateColumnLabel(activity1Data.segments);
     comparison = compareSegmentLists(activity1Data.segments, activity2Data.segments);
     comparedIds = [activity1Id, activity2Id];
@@ -862,6 +864,7 @@ async function readAndCompareMany(urls) {
     activities.forEach((activity, k) => addLogEntry(`Activity #${k + 1}: ${activity.segments.length} segments`, 'success'));
 
     const { rows, notInAll } = compareManySegmentLists(activities.map(activity => activity.segments));
+    closeRace({ forget: true });
     comparison = { matched: rows, onlyIn1: notInAll, onlyIn2: [], athletes };
     comparedIds = ids;
     sortState = { key: null, direction: 'desc' };
@@ -1481,6 +1484,9 @@ function appendDirectionMark(td, better) {
 function buildNameCell(row) {
   const td = document.createElement('td');
 
+  // Rows of three or more activities have no `time_1`: a race is between two.
+  if (typeof row.time_diff_seconds === 'number' && parseDistance(row.distance) > 0) td.appendChild(raceButton(row));
+
   const href = safeStravaLink(row.link);
   if (href) {
     const link = document.createElement('a');
@@ -1491,7 +1497,7 @@ function buildNameCell(row) {
     link.textContent = row.name;
     td.appendChild(link);
   } else {
-    td.textContent = row.name;
+    td.appendChild(document.createTextNode(row.name));
   }
 
   const grade = typeof row.grade === 'number' ? `${row.grade.toFixed(1)}%` : null;
@@ -2297,6 +2303,17 @@ function renderSummary(data) {
     figure.appendChild(caption);
 
     panel.appendChild(figure);
+  }
+
+  // With a single stretch, its own ▶ is the same race.
+  if (wholeRideRows(data.matched).length > 1) {
+    const race = document.createElement('button');
+    race.type = 'button';
+    race.className = 'btn text-xs py-1 px-3 race-whole';
+    race.textContent = '▶ Race the whole ride';
+    race.title = 'Replay the segments you share, end to end, as if you had started together';
+    race.addEventListener('click', raceWholeRide);
+    panel.appendChild(race);
   }
 
   const losses = summaryRow('Biggest losses', summary.biggestLosses);
