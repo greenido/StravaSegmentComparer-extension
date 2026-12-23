@@ -225,3 +225,34 @@ describe('a request Strava never answers', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe('fetchActivityStreams', () => {
+  const path = '/activities/42/streams';
+  const fetchStreams = activityId => send({ action: 'fetchActivityStreams', activityId });
+
+  it('asks for what a race draws, and not for where it was', async () => {
+    stubFetch({ [path]: { json: { time: [0, 1], distance: [0, 9], heartrate: [120, 121], altitude: [5], extra: [1, 2] } } });
+    const asked = [];
+    const stubbed = globalThis.fetch;
+    globalThis.fetch = (url, init) => (asked.push(url), stubbed(url, init));
+
+    // An array of another length cannot be lined up with time, so it is dropped.
+    expect(await fetchStreams('42')).toEqual({
+      ok: true,
+      data: { time: [0, 1], distance: [0, 9], heartrate: [120, 121] }
+    });
+    expect(asked[0]).toContain('stream_types[]=watts');
+    expect(asked[0]).not.toContain('latlng');
+  });
+
+  it('fails when there is no recording, such as a manual entry', async () => {
+    stubFetch({ [path]: { json: {} } });
+    expect(await fetchStreams('42')).toEqual({ ok: false, error: 'No second-by-second data for this activity' });
+  });
+
+  it('passes a rate limit on, and refuses an id that is not one', async () => {
+    stubFetch({ [path]: { status: 429 } });
+    expect(await fetchStreams('42')).toMatchObject({ ok: false, rateLimited: true });
+    expect((await fetchStreams('42/../7')).error).toContain('Refusing to fetch');
+  });
+});

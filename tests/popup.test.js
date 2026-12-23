@@ -51,6 +51,8 @@ async function loadPopup(chromeOverrides) {
   // them, so their function declarations land on the global object.
   (0, eval)(read('utils.js'));
   (0, eval)(read('extractor.js'));
+  (0, eval)(read('race.js'));
+  (0, eval)(read('race-view.js'));
   (0, eval)(read('popup.js'));
 
   document.dispatchEvent(new Event('DOMContentLoaded'));

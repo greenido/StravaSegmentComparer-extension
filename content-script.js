@@ -1,7 +1,7 @@
 /**
  * Content script for strava.com.
  *
- * Two jobs, both request/response — the popup asks, we answer. There is no
+ * All of it request/response — the popup asks, we answer. There is no
  * broadcasting, so two concurrent extractions can never be confused for one
  * another.
  *
@@ -11,6 +11,8 @@
  *   fetchSegmentHistory -> same-origin fetch of your effort history on a
  *                          segment (or, failing that, its page), reduced here
  *                          to your PR and your recent activities there
+ *   fetchActivityStreams -> same-origin fetch of an activity's recording, for
+ *                          the ghost race
  *
  * Depends on extractor.js, loaded first by the manifest.
  */
@@ -61,6 +63,7 @@ async function handleExtract() {
 // checked here rather than trusted.
 const FETCHABLE_PATHS = [
   /^\/activities\/\d+$/,
+  /^\/activities\/\d+\/streams$/,
   /^\/segments\/\d+$/,
   /^\/athlete\/segments\/\d+\/history$/
 ];
@@ -84,7 +87,7 @@ class RateLimitedError extends Error {
  * against a silent redirect to the login page being read as if it were the
  * thing we asked for.
  */
-async function fetchFromStrava(path, { headers = {}, as = 'text' } = {}) {
+async function fetchFromStrava(path, { headers = {}, as = 'text', query = '' } = {}) {
   if (!FETCHABLE_PATHS.some(re => re.test(path))) {
     throw new Error(`Refusing to fetch ${path}`);
   }
@@ -93,7 +96,7 @@ async function fetchFromStrava(path, { headers = {}, as = 'text' } = {}) {
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
   try {
-    const response = await fetch(`https://www.strava.com${path}`, {
+    const response = await fetch(`https://www.strava.com${path}${query}`, {
       credentials: 'include',
       redirect: 'follow',
       headers,
@@ -176,6 +179,16 @@ async function handleFetchSegmentHistory(segmentId) {
   return { pr: extractSegmentPersonalRecord(doc), recent: null, times: null, effortCount: null, historyError };
 }
 
+/** An activity's recording: time, distance and whatever else a race can show. */
+async function handleFetchActivityStreams(activityId) {
+  const json = await fetchFromStrava(`/activities/${activityId}/streams`, {
+    query: streamsQuery(),
+    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    as: 'json'
+  });
+  return readStreams(json);
+}
+
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'extractSegmentData') {
     handleExtract()
@@ -194,6 +207,15 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'fetchSegmentHistory') {
     handleFetchSegmentHistory(request.segmentId)
       .then(result => sendResponse({ ok: true, ...result }))
+      .catch(error =>
+        sendResponse({ ok: false, error: error.message, ...(error.rateLimited && { rateLimited: true }) })
+      );
+    return true;
+  }
+
+  if (request.action === 'fetchActivityStreams') {
+    handleFetchActivityStreams(request.activityId)
+      .then(data => sendResponse({ ok: true, data }))
       .catch(error =>
         sendResponse({ ok: false, error: error.message, ...(error.rateLimited && { rateLimited: true }) })
       );

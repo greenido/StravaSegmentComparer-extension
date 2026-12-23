@@ -17,6 +17,8 @@ const runtimeFiles = [
   "extractor.js",
   "popup.html",
   "popup.js",
+  "race.js",
+  "race-view.js",
   "utils.js",
   "tailwind.output.css",
   "icons/run-16.png",

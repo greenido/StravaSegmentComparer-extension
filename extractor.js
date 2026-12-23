@@ -408,6 +408,13 @@ function htmlText(doc, html) {
 
 const isNumber = value => typeof value === 'number' && Number.isFinite(value);
 
+/** The effort's first and last sample in the activity's recording, or null. */
+function effortSamples(effort) {
+  return isNumber(effort.start_index) && isNumber(effort.end_index) && effort.end_index > effort.start_index
+    ? { start: effort.start_index, end: effort.end_index }
+    : null;
+}
+
 /**
  * Where an effort sits within its activity, as a `{start, end}` pair.
  *
@@ -419,9 +426,8 @@ const isNumber = value => typeof value === 'number' && Number.isFinite(value);
  * are none.
  */
 function effortSpan(effort) {
-  if (isNumber(effort.start_index) && isNumber(effort.end_index) && effort.end_index > effort.start_index) {
-    return { start: effort.start_index, end: effort.end_index };
-  }
+  const samples = effortSamples(effort);
+  if (samples) return samples;
 
   const startedAt = Date.parse(effort.start_date_local || effort.start_date || '');
   const seconds = isNumber(effort.elapsed_time_raw) ? effort.elapsed_time_raw : null;
@@ -453,6 +459,8 @@ function segmentFromEffort(doc, effort, index, activityId) {
     heartRate: isNumber(effort.avg_hr_raw) && effort.avg_hr_raw > 0 ? `${Math.round(effort.avg_hr_raw)} bpm` : null,
     grade: isNumber(effort.avg_grade_raw) ? effort.avg_grade_raw : null,
     span: effortSpan(effort),
+    // Unlike the span, always sample positions, so a race can cut them out.
+    samples: effortSamples(effort),
     achievement:
       effort.achievement_sprite_name || effort.achievement_description
         ? { sprite: effort.achievement_sprite_name || null, description: effort.achievement_description || null }
@@ -560,6 +568,7 @@ function segmentsFromRows(doc, activityId, segmentIdsByEffortId) {
         grade: grade === null ? null : parseFloat(grade.replace(',', '.')),
         // Nothing in the row markup says where the effort sits in the ride.
         span: null,
+        samples: null,
         achievement: null,
         index
       });
@@ -783,6 +792,32 @@ function recentActivitiesFromHistory(history) {
   return recent;
 }
 
+/* ------------------------------------------------------------------ *
+ * Recordings
+ * ------------------------------------------------------------------ */
+
+// Everything a race is drawn from. Deliberately without `latlng`: where
+// someone rode is not needed, so it is not asked for.
+const STREAM_TYPES = ['time', 'distance', 'altitude', 'watts', 'heartrate'];
+
+/** The query string that asks for them. */
+function streamsQuery() {
+  return `?${STREAM_TYPES.map(type => `stream_types[]=${type}`).join('&')}`;
+}
+
+/**
+ * The parts of `GET /activities/{id}/streams` a race uses. Time and distance
+ * are required; the rest are left out when absent or of another length.
+ */
+function readStreams(json) {
+  const usable = key =>
+    Array.isArray(json && json[key]) && json[key].length > 1 && json[key].length === (json.time || []).length;
+  if (!['time', 'distance'].every(key => usable(key) && json[key].every(isNumber))) {
+    throw new Error('No second-by-second data for this activity');
+  }
+  return Object.fromEntries(STREAM_TYPES.filter(usable).map(key => [key, json[key]]));
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     extractActivityId,
@@ -797,6 +832,8 @@ if (typeof module !== 'undefined' && module.exports) {
     personalRecordFromHistory,
     recentActivitiesFromHistory,
     effortTimesFromHistory,
-    hasSegments
+    hasSegments,
+    streamsQuery,
+    readStreams
   };
 }
